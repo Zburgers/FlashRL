@@ -2,6 +2,20 @@
 
 All notable changes are documented here.
 
+## Unreleased
+
+### Added
+
+- training, testing and a Gymnasium environment on Chrome's real `chrome://dino`;
+- PPO, and DQN rewritten to learn from batches played inside the page;
+- a Stable-Baselines3 cross-check.
+
+### Removed
+
+- the Python Dino simulator, its live demo, its reports and its pixel observations. They remain in
+  the v2.0.0 release. [Why](docs/history/v2.md).
+- `flashrl demo` and `flashrl aggregate`, and continuing a half-finished training run.
+
 ## 2.0.0 - 2026-07-28
 
 ### Added
