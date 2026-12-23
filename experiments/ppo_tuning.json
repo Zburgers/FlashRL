@@ -1,0 +1,14 @@
+{
+  "name": "ppo-tuning",
+  "seeds": [3, 5],
+  "evaluation_seed": 100000,
+  "evaluation_games": 40,
+  "selection_every": 100000,
+  "selection_games": 20,
+  "variants": [
+    {"name": "base", "algorithm": "ppo", "agent": {"learning_rate": 0.0003, "hidden": 64, "initial_duck_probability": 0.015, "total_decisions": 1000000}},
+    {"name": "entropy", "algorithm": "ppo", "agent": {"learning_rate": 0.0003, "hidden": 64, "initial_duck_probability": 0.015, "total_decisions": 1000000, "entropy_bonus": 0.03}},
+    {"name": "jumpcost", "algorithm": "ppo", "agent": {"learning_rate": 0.0003, "hidden": 64, "initial_duck_probability": 0.015, "total_decisions": 1000000, "jump_cost": 0.05}},
+    {"name": "both", "algorithm": "ppo", "agent": {"learning_rate": 0.0003, "hidden": 64, "initial_duck_probability": 0.015, "total_decisions": 1000000, "entropy_bonus": 0.03, "jump_cost": 0.05}}
+  ]
+}

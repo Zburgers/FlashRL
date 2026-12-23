@@ -1,183 +1,79 @@
 # FlashRL
 
 [![FlashRL CI](https://github.com/Zburgers/FlashRL/actions/workflows/ci.yml/badge.svg)](https://github.com/Zburgers/FlashRL/actions/workflows/ci.yml)
-[![Python 3.10-3.13](https://img.shields.io/badge/python-3.10--3.13-3776ab)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-f1c40f)](LICENSE)
 
-FlashRL is a compact reinforcement-learning research benchmark built around a
-deterministic Dino runner. It combines correct DQN semantics, exact frame-budget
-experiments, held-out multi-seed evaluation, traceable artifacts, and a live
-policy laboratory that exposes what the learned network is doing.
-
-FlashRL V2 is deliberately simulator-only. That makes every trajectory
-reproducible in CI and keeps the research claims honest.
-
-![A learned FlashRL policy replay](reports/demo/median.gif)
+Reinforcement learning on Chrome's own Dino game. Agents train on the real `chrome://dino`, not
+on a copy of it.
 
 ## Result
 
-The selected Dueling Double DQN with three-step returns was trained for exactly
-120,000 frames on each of five independent seeds. Every policy was evaluated
-greedily on the same 100 unseen episode seeds.
+Each agent was trained from five different random seeds. Every trained agent then played the same
+100 games it had never seen. A game is stopped after 10 minutes, which is a score of 11,088.
 
-| Policy | Train runs | Eval episodes | Mean score | 95% CI across train seeds |
-| --- | ---: | ---: | ---: | ---: |
-| **Learned DQN** | **5** | **500** | **301.90** | **[270.61, 335.98]** |
-| Rule controller | 1 | 100 | 284.17 | deterministic policy |
-| Random | 1 | 100 | 126.18 | fixed action RNG |
+| Player | Games | Lasted 10 minutes | Mean score |
+| --- | ---: | ---: | ---: |
+| **DQN** (Double, Dueling, 3-step) | 500 | **500** | **11,088** |
+| **PPO** | 500 | 460 | 10,681 |
+| Hand-written rule | 100 | 34 | 7,583 |
+| Random | 100 | 0 | 44 |
+| Do nothing | 100 | 0 | 40 |
 
-The learned aggregate is 139.3% above random. Its point estimate is 6.2% above
-the rule controller, but rule performance lies inside the learned
-training-seed interval, so FlashRL does not claim a reliable advantage over the
-hand-engineered controller.
+![Checkpoint scores while training](reports/figures/learning_curves.svg)
 
-[Read the benchmark report](reports/v2_benchmark_report.md) ·
-[inspect per-run data](reports/v2_benchmark_runs.csv) ·
-[review the ablation study](reports/v2_pilot_report.md) ·
-[compare DQN components](reports/v2_component_report.md)
+DQN trained for 1 million decisions per seed and PPO for 3 million. Each of the five DQN agents was
+also given one new game with a one-hour limit, and all five survived it.
 
-![Frame-aligned learning curves](reports/figures/learning_curves.svg)
+These agents read the game's state (distances, heights, speed), not its pixels, and the game ran on
+a controlled clock rather than in real time. At normal speed in a visible window, with real key
+presses, four of the five DQN agents lasted 10 minutes; the fifth crashed after a minute, then
+lasted 10 minutes in both of two retries. [Model cards](docs/models.md) · [Full report](reports/chrome_v3.md) ·
+[one row per run](reports/chrome_v3_runs.csv)
 
-## Quick start
+## Try it
+
+You need Python 3.10 or newer and Google Chrome.
 
 ```bash
 git clone https://github.com/Zburgers/FlashRL.git
 cd FlashRL
-python -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"
-python scripts/smoke_test.py
-pytest -q
+python -m venv .venv && source .venv/bin/activate
+pip install -e .
+flashrl doctor                               # opens the real game once to check it works
+flashrl evaluate rule                        # score the hand-written rule
+flashrl train dqn --decisions 200000         # train your own agent
+flashrl evaluate runs/<run>/best.pt          # score it on 20 games it has never seen
+flashrl watch runs/<run>/best.pt             # watch it play in a normal Chrome window
 ```
 
-Launch the live laboratory immediately with the built-in rule policy:
+Training runs on an ordinary CPU.
+
+## Use the game from Python
+
+```python
+from flashrl.envs import ChromeDinoEnv
+
+env = ChromeDinoEnv()            # a standard Gymnasium environment
+obs, info = env.reset(seed=1)    # the same seed always gives the same game
+obs, reward, terminated, truncated, info = env.step(1)  # 0 run, 1 jump, 2 duck
+env.close()
+```
+
+`ChromeDino` is the fast interface that training uses. It sends the network to the page and plays
+thousands of decisions there before returning.
+
+## Reproduce the results
 
 ```bash
-flashrl demo
+flashrl experiment experiments/chrome_v3.json --workers 3
+flashrl analyze runs/chrome-v3 --out reports/chrome_v3.md --publish-data reports
 ```
 
-For the learned-policy experience, download the representative V2 release
-checkpoint and launch it:
+## Read more
 
-```bash
-curl -L \
-  https://github.com/Zburgers/FlashRL/releases/download/v2.0.0/flashrl-v2-demo-best.pt \
-  -o best.pt
-flashrl demo --policy dqn --checkpoint best.pt --seed 200058
-```
-
-The local interface animates the real simulator state and displays score,
-reward, action, speed, survival time, all Q-values, selected action, training
-run identity, checkpoint role, and frame count. It also supports pause, playback
-speed, and deterministic seed resets.
-
-Record a portable replay without opening a browser:
-
-```bash
-flashrl demo \
-  --policy dqn \
-  --checkpoint best.pt \
-  --seed 200058 \
-  --record reports/demo/reproduction.gif
-```
-
-## Reproduce the research
-
-Inspect the six-component pilot matrix:
-
-```bash
-flashrl experiment experiments/pilot.yaml --dry-run
-```
-
-Run or safely continue the final benchmark:
-
-```bash
-flashrl experiment experiments/v2_benchmark.yaml --resume
-```
-
-Regenerate the Markdown report, publication CSVs, and dependency-free SVG
-figures from finalized run manifests:
-
-```bash
-flashrl analyze runs/v2-benchmark \
-  --out reports/v2_benchmark_report.md \
-  --publish-data reports
-```
-
-Each learned job writes:
-
-```text
-runs/v2-benchmark/<run-id>/
-├── manifest.json
-├── config.json
-├── train_metrics.csv
-├── eval_results.csv
-├── eval_results.jsonl
-├── best.pt
-└── last.pt
-```
-
-`best.pt` is selected on a fixed seed set separate from final evaluation.
-`last.pt` retains optimizer and RNG state for continuation. Writes are atomic,
-and checkpoint loading rejects incompatible environment or schema versions.
-
-## Experiment with DQN
-
-Train a small custom run:
-
-```bash
-flashrl train \
-  --episodes 10000 \
-  --total-train-frames 30000 \
-  --seed 7 \
-  --learning-rate 0.0005 \
-  --n-step 3 \
-  --output-dir runs
-```
-
-Evaluate its selected checkpoint:
-
-```bash
-flashrl evaluate \
-  --agent dqn \
-  --checkpoint runs/<run-id>/best.pt \
-  --episodes 100 \
-  --eval-seed 300000 \
-  --out results/evaluation.csv
-```
-
-The implementation keeps vanilla DQN, Double Q-learning, dueling heads,
-prioritized replay, and N-step returns independently selectable. The pilot
-found three-step targets to be the robust gain; prioritized replay did not
-survive the equal-budget follow-up.
-
-A fresh five-seed component benchmark replicated that result at an equal
-30,000-frame budget: recommended N3 scored 289.67, Dueling Double 255.79,
-vanilla 238.68, and Double DQN 199.37, with 100 held-out episodes per trained
-policy.
-
-## Supported surface
-
-- Gymnasium environment ID `FlashRL-DinoSim-v2`
-- state, vision, and hybrid simulator observations
-- minimal and full discrete action schemas
-- MLP, CNN, and hybrid Q-networks
-- vanilla, Double, Dueling Double, PER, and N-step DQN components
-- terminal-safe and time-limit-safe TD targets
-- deterministic uniform and prioritized replay sampling
-- exact frame budgets and resumable experiment matrices
-- versioned manifests, checkpoints, and per-episode results
-- two-level run-first aggregation with bootstrap intervals
-- local live demo and deterministic GIF recording
-- Python 3.10 through 3.13 CI and installed-wheel qualification
-
-PPO and real-browser transfer are research directions, not V2 features.
-
-## More
-
-- [Technical research report](REPORT.md)
-- [Benchmark protocol](docs/benchmark_protocol.md)
-- [Environment API](docs/environment_api.md)
-- [Experiment configuration guide](experiments/README.md)
+- [How training on the real game works](docs/how-it-works.md)
+- [Experiments](experiments/README.md)
+- [Why the V2 simulator was removed](docs/history/v2.md)
 - [Contributing](CONTRIBUTING.md)
-- [V1 history and invalid-artifact rationale](docs/history/v1.md)
+
+Next step: an agent that sees only pixels.

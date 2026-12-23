@@ -1,0 +1,13 @@
+{
+  "name": "ppo-tuning-3",
+  "seeds": [3, 5, 7],
+  "evaluation_seed": 100000,
+  "evaluation_games": 40,
+  "selection_every": 200000,
+  "selection_games": 20,
+  "variants": [
+    {"name": "long", "algorithm": "ppo", "agent": {"learning_rate": 0.0003, "hidden": 64, "initial_duck_probability": 0.1, "total_decisions": 3000000}},
+    {"name": "long-fast-wide", "algorithm": "ppo", "agent": {"learning_rate": 0.001, "hidden": 128, "initial_duck_probability": 0.1, "total_decisions": 3000000}},
+    {"name": "long-fast-wide-big", "algorithm": "ppo", "agent": {"learning_rate": 0.001, "hidden": 128, "initial_duck_probability": 0.1, "total_decisions": 3000000, "steps_per_page": 16384, "batch_size": 2048}}
+  ]
+}

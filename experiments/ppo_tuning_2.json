@@ -1,0 +1,14 @@
+{
+  "name": "ppo-tuning-2",
+  "seeds": [3, 5],
+  "evaluation_seed": 100000,
+  "evaluation_games": 40,
+  "selection_every": 100000,
+  "selection_games": 20,
+  "variants": [
+    {"name": "duck10", "algorithm": "ppo", "agent": {"learning_rate": 0.0003, "hidden": 64, "initial_duck_probability": 0.1, "total_decisions": 1000000}},
+    {"name": "duck30", "algorithm": "ppo", "agent": {"learning_rate": 0.0003, "hidden": 64, "initial_duck_probability": 0.3, "total_decisions": 1000000}},
+    {"name": "duck10-short-view", "algorithm": "ppo", "agent": {"learning_rate": 0.0003, "hidden": 64, "initial_duck_probability": 0.1, "total_decisions": 1000000, "gamma": 0.97}},
+    {"name": "duck10-fast-wide", "algorithm": "ppo", "agent": {"learning_rate": 0.001, "hidden": 128, "initial_duck_probability": 0.1, "total_decisions": 1000000}}
+  ]
+}

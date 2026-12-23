@@ -1,0 +1,12 @@
+{
+  "name": "chrome-v3",
+  "seeds": [11, 29, 47, 71, 89],
+  "baselines": ["noop", "random", "rule"],
+  "evaluation_games": 100,
+  "selection_every": 100000,
+  "selection_games": 20,
+  "variants": [
+    {"name": "ppo", "algorithm": "ppo", "agent": {"total_decisions": 3000000}},
+    {"name": "dqn", "algorithm": "dqn", "agent": {"total_decisions": 1000000}}
+  ]
+}

@@ -5,13 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "flashrl"
 dynamic = ["version"]
-description = "A reproducible reinforcement-learning benchmark for a deterministic Dino simulator"
+description = "Reinforcement learning on Chrome's own Dino game"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{name = "FlashRL contributors"}]
-keywords = ["reinforcement-learning", "dqn", "gymnasium", "pytorch", "benchmark"]
+keywords = ["reinforcement-learning", "ppo", "dqn", "chrome-dino", "gymnasium", "pytorch", "benchmark"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Science/Research",
@@ -24,9 +24,10 @@ classifiers = [
 ]
 dependencies = [
   "numpy>=1.24",
-  "gymnasium>=0.29,<1.1",
+  "gymnasium>=1.0",
   "torch>=2.1",
   "pillow>=10",
+  "playwright>=1.43",
 ]
 
 [project.optional-dependencies]
@@ -34,11 +35,8 @@ dev = [
   "build>=1.2",
   "pytest>=8",
   "ruff>=0.6",
-  "tomli>=2; python_version < '3.11'",
   "twine>=5",
 ]
-browser = ["playwright>=1.43"]
-ppo = ["stable-baselines3>=2.3"]
 
 [project.scripts]
 flashrl = "flashrl.cli:main"
@@ -54,7 +52,7 @@ version = {attr = "flashrl.__version__"}
 include = ["flashrl*"]
 
 [tool.setuptools.package-data]
-"flashrl.demo.static" = ["*.html", "*.js", "*.css"]
+"flashrl.envs" = ["*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

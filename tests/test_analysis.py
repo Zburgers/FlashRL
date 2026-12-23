@@ -8,25 +8,14 @@ from flashrl.analysis import (
     bootstrap_ci,
     failure_taxonomy,
     generate_report,
-    interpolate_learning_curve,
     select_representative_runs,
     standardized_effect_size,
 )
 
 
-def test_area_under_learning_curve_uses_environment_frames():
+def test_area_under_learning_curve_uses_decisions():
     points = [(0, 0.0), (100, 10.0), (200, 10.0)]
     assert area_under_curve(points) == pytest.approx(1_500.0)
-
-
-def test_learning_curve_interpolation_aligns_environment_frames():
-    points = [(0, 0.0), (100, 10.0), (300, 30.0)]
-    assert interpolate_learning_curve(points, [0, 100, 200, 300]) == [
-        (0, 0.0),
-        (100, 10.0),
-        (200, 20.0),
-        (300, 30.0),
-    ]
 
 
 def test_bootstrap_confidence_interval_is_seeded_and_contains_mean():
@@ -73,18 +62,19 @@ def test_report_is_traceable_to_manifests_and_publishes_data(tmp_path):
         "algorithm_id": "double_dqn",
         "hyperparameter_hash": "abc",
         "training_seed": 0,
-        "train_frames": 30,
+        "environment_version": 3,
+        "train_decisions": 30,
         "wall_clock_train_s": 1.5,
         "artifacts": {"best.pt": {"sha256": "f" * 64}},
     }
     (run_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     with (run_dir / "train_metrics.csv").open("w", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=["episode", "score", "steps", "ending_reason"])
+        writer = csv.DictWriter(fh, fieldnames=["decisions", "selection_score"])
         writer.writeheader()
         writer.writerows(
             [
-                {"episode": 0, "score": 10, "steps": 10, "ending_reason": "late_jump"},
-                {"episode": 1, "score": 20, "steps": 20, "ending_reason": "time_limit"},
+                {"decisions": 10, "selection_score": 10},
+                {"decisions": 30, "selection_score": 20},
             ]
         )
     (run_dir / "eval_results.jsonl").write_text(
@@ -108,7 +98,7 @@ def test_report_is_traceable_to_manifests_and_publishes_data(tmp_path):
         "experiment_id": "random-baseline",
         "algorithm_id": "random",
         "hyperparameter_hash": "",
-        "train_frames": 0,
+        "train_decisions": 0,
         "wall_clock_train_s": 0,
         "artifacts": {},
     }
@@ -143,3 +133,22 @@ def test_report_is_traceable_to_manifests_and_publishes_data(tmp_path):
     assert (published / "pilot_summary.csv").is_file()
     assert (published / "figures" / "learning_curves.svg").is_file()
     assert "random" in (published / "figures" / "score_distributions.svg").read_text()
+
+
+def test_report_refuses_to_mix_environment_versions(tmp_path):
+    for version in (2, 3):
+        run = tmp_path / f"run-{version}"
+        run.mkdir()
+        manifest = {
+            "status": "completed",
+            "run_id": run.name,
+            "experiment_id": "ppo-abc",
+            "algorithm_id": "ppo",
+            "hyperparameter_hash": "abc",
+            "training_seed": 0,
+            "environment_version": version,
+        }
+        (run / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        (run / "eval_results.jsonl").write_text('{"score": 1}\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="different environment versions"):
+        generate_report(tmp_path, out=tmp_path / "report.md")
