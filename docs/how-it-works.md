@@ -63,6 +63,8 @@ separate games.
 
 ## Limits
 
-- Real time was not used: a real Chrome window on a fast monitor speeds up sooner, because the
-  game gains speed per drawn frame rather than per second.
+- Training and the main results do not use real time. `flashrl watch` does: the game runs by
+  itself and the agent presses real keys. [Results](models.md#live-at-normal-speed).
+- On a monitor faster than 60 Hz the game speeds up sooner, because it gains speed per drawn frame
+  rather than per second. That was not tested.
 - Chrome updates can change the game. Results belong to the Chrome version in the manifest.

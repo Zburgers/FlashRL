@@ -25,7 +25,9 @@ DQN trained for 1 million decisions per seed and PPO for 3 million. Each of the 
 also given one new game with a one-hour limit, and all five survived it.
 
 These agents read the game's state (distances, heights, speed), not its pixels, and the game ran on
-a controlled clock rather than in real time. [Full report](reports/chrome_v3.md) ·
+a controlled clock rather than in real time. At normal speed in a visible window, with real key
+presses, four of the five DQN agents lasted 10 minutes; the fifth crashed after a minute, then
+lasted 10 minutes in both of two retries. [Model cards](docs/models.md) · [Full report](reports/chrome_v3.md) ·
 [one row per run](reports/chrome_v3_runs.csv)
 
 ## Try it
@@ -41,6 +43,7 @@ flashrl doctor                               # opens the real game once to check
 flashrl evaluate rule                        # score the hand-written rule
 flashrl train dqn --decisions 200000         # train your own agent
 flashrl evaluate runs/<run>/best.pt          # score it on 20 games it has never seen
+flashrl watch runs/<run>/best.pt             # watch it play in a normal Chrome window
 ```
 
 Training runs on an ordinary CPU.
@@ -73,4 +76,4 @@ flashrl analyze runs/chrome-v3 --out reports/chrome_v3.md --publish-data reports
 - [Why the V2 simulator was removed](docs/history/v2.md)
 - [Contributing](CONTRIBUTING.md)
 
-Next steps: an agent that sees only pixels, and a recorded live run in a normal Chrome window.
+Next step: an agent that sees only pixels.

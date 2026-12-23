@@ -8,7 +8,9 @@ All notable changes are documented here.
 
 - training, testing and a Gymnasium environment on Chrome's real `chrome://dino`;
 - PPO, and DQN rewritten to learn from batches played inside the page;
-- a Stable-Baselines3 cross-check.
+- a Stable-Baselines3 cross-check;
+- `flashrl watch`: an agent plays in a normal Chrome window at normal speed;
+- [model cards](docs/models.md).
 
 ### Removed
 
