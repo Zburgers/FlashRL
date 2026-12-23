@@ -1,0 +1,6 @@
+experiment_id,algorithm_id,hyperparameter_hash,training_runs,evaluation_episodes,survived,mean_score,median_run_score,run_standard_deviation,ci95_low,ci95_high,mean_learning_auc,mean_wall_clock_train_s
+dueling_double_dqn_n3-f11575f047403806,dueling_double_dqn_n3,f11575f047403806,5,500,500,11088.0,11088.0,0.0,11088.0,11088.0,7708788597.76,1799.9623999999835
+noop-baseline,noop,,1,100,0,40.0,40.0,0.0,40.0,40.0,0.0,0.0
+ppo-e88cb8e33b6e42e7,ppo,e88cb8e33b6e42e7,5,500,460,10680.9,10777.43,203.45497536310097,10502.720000000001,10827.59,25804605603.84,1590.0155999999959
+random-baseline,random,,1,100,0,43.6,43.6,0.0,43.6,43.6,0.0,0.0
+rule-baseline,rule,,1,100,34,7582.72,7582.72,0.0,7582.72,7582.72,0.0,0.0
