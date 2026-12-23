@@ -14,39 +14,23 @@ from typing import Any
 import numpy as np
 
 from flashrl.artifacts import sha256_file
+from flashrl.evaluation import BASELINES
 
 
 def area_under_curve(points: Sequence[tuple[int, float]]) -> float:
-    """Integrate a learning curve over environment frames."""
+    """Integrate a learning curve over decisions."""
 
     if len(points) < 2:
         return 0.0
     ordered = sorted(points)
     if len({frame for frame, _ in ordered}) != len(ordered):
-        raise ValueError("Learning-curve frames must be unique")
+        raise ValueError("Learning-curve points must be unique")
     return float(
         sum(
             (right_frame - left_frame) * (left_value + right_value) / 2
             for (left_frame, left_value), (right_frame, right_value) in zip(ordered, ordered[1:])
         )
     )
-
-
-def interpolate_learning_curve(
-    points: Sequence[tuple[int, float]], frames: Sequence[int]
-) -> list[tuple[int, float]]:
-    """Linearly align an episodic curve to a common environment-frame grid."""
-
-    if not points:
-        raise ValueError("At least one learning-curve point is required")
-    ordered = sorted(points)
-    if len({frame for frame, _ in ordered}) != len(ordered):
-        raise ValueError("Learning-curve frames must be unique")
-    source_frames = np.asarray([point[0] for point in ordered], dtype=np.float64)
-    source_values = np.asarray([point[1] for point in ordered], dtype=np.float64)
-    targets = np.asarray(frames, dtype=np.float64)
-    values = np.interp(targets, source_frames, source_values)
-    return [(int(frame), float(value)) for frame, value in zip(frames, values, strict=True)]
 
 
 def bootstrap_ci(
@@ -114,15 +98,10 @@ def _load_jsonl(path: Path) -> list[dict[str, Any]]:
     ]
 
 
-def _training_curve(path: Path) -> tuple[list[tuple[int, float]], list[dict[str, str]]]:
+def _training_curve(path: Path) -> list[tuple[int, float]]:
     with path.open(newline="", encoding="utf-8") as fh:
         rows = list(csv.DictReader(fh))
-    frames = 0
-    points: list[tuple[int, float]] = [(0, 0.0)]
-    for row in rows:
-        frames += int(float(row["steps"]))
-        points.append((frames, float(row["score"])))
-    return points, rows
+    return [(0, 0.0)] + [(int(row["decisions"]), float(row["selection_score"])) for row in rows]
 
 
 def _collect_runs(run_dir: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -141,24 +120,26 @@ def _collect_runs(run_dir: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         if not evaluation:
             continue
         if metrics_path.is_file():
-            curve, training = _training_curve(metrics_path)
+            curve = _training_curve(metrics_path)
         else:
-            curve, training = [(0, 0.0)], []
+            curve = [(0, 0.0)]
         scores = [float(row["score"]) for row in evaluation]
         checkpoint_hash = manifest.get("artifacts", {}).get("best.pt", {}).get("sha256", "")
         run = {
             "experiment_id": manifest["experiment_id"],
             "algorithm_id": manifest["algorithm_id"],
+            "environment_version": manifest["environment_version"],
             "hyperparameter_hash": manifest["hyperparameter_hash"],
             "training_run_id": manifest["run_id"],
             "training_seed": manifest["training_seed"],
-            "train_frames": manifest.get("train_frames", curve[-1][0]),
+            "train_decisions": manifest.get("train_decisions", curve[-1][0]),
             "wall_clock_train_s": manifest.get("wall_clock_train_s", 0.0),
             "evaluation_episodes": len(scores),
             "mean_score": statistics.fmean(scores),
             "median_score": statistics.median(scores),
             "standard_deviation": statistics.stdev(scores) if len(scores) > 1 else 0.0,
             "best_score": max(scores),
+            "survived": sum(row.get("ending_reason") == "time_limit" for row in evaluation),
             "learning_auc": area_under_curve(curve),
             "checkpoint_sha256": checkpoint_hash,
             "manifest_sha256": sha256_file(manifest_path),
@@ -167,11 +148,13 @@ def _collect_runs(run_dir: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         runs.append(run)
         details[manifest["run_id"]] = {
             "evaluation": evaluation,
-            "training": training,
             "curve": curve,
         }
     if not runs:
         raise ValueError(f"No completed evaluated runs found in {run_dir}")
+    versions = {run["environment_version"] for run in runs}
+    if len(versions) > 1:
+        raise ValueError(f"Runs from different environment versions cannot be compared: {versions}")
     return runs, details
 
 
@@ -191,6 +174,7 @@ def _summarize_runs(runs: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
                 "hyperparameter_hash": group[0]["hyperparameter_hash"],
                 "training_runs": len(group),
                 "evaluation_episodes": sum(int(run["evaluation_episodes"]) for run in group),
+                "survived": sum(int(run["survived"]) for run in group),
                 "mean_score": statistics.fmean(means),
                 "median_run_score": statistics.median(means),
                 "run_standard_deviation": (statistics.stdev(means) if len(means) > 1 else 0.0),
@@ -208,7 +192,7 @@ def _summarize_runs(runs: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
 def _write_csv(path: Path, rows: Sequence[dict[str, Any]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=list(rows[0]))
+        writer = csv.DictWriter(fh, fieldnames=list(rows[0]), lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
 
@@ -230,51 +214,37 @@ def _write_figures(
     figure_dir: Path, runs: Sequence[dict[str, Any]], details: Mapping[str, Any]
 ) -> None:
     figure_dir.mkdir(parents=True, exist_ok=True)
-    colors = ["#ff7a45", "#4dc9b0", "#73a8ff", "#d28bff", "#f0c75e", "#e8668a"]
-    learned_runs = [run for run in runs if int(run["train_frames"]) > 0]
-    maximum_frame = max(int(run["train_frames"]) for run in learned_runs) or 1
-    frame_grid = sorted(set(int(value) for value in np.linspace(0, maximum_frame, 121)))
-    aligned: list[tuple[dict[str, Any], list[tuple[int, float]]]] = []
-    for run in learned_runs:
-        points = interpolate_learning_curve(
-            details[str(run["training_run_id"])]["curve"], frame_grid
-        )
-        values = np.asarray([value for _, value in points])
-        window = min(9, len(values))
-        left = window // 2
-        right = window - 1 - left
-        padded = np.pad(values, (left, right), mode="edge")
-        smoothed = np.convolve(padded, np.ones(window) / window, mode="valid")
-        aligned.append(
-            (
-                run,
-                [(frame, float(value)) for frame, value in zip(frame_grid, smoothed, strict=True)],
-            )
-        )
-    maximum_score = max(value for _, points in aligned for _, value in points) or 1.0
+    palette = ["#4dc9b0", "#ff7a45", "#73a8ff", "#d28bff", "#f0c75e", "#e8668a"]
+    learned_runs = [run for run in runs if int(run["train_decisions"]) > 0]
+    algorithms = sorted({str(run["algorithm_id"]) for run in learned_runs})
+    colors = {name: palette[index % len(palette)] for index, name in enumerate(algorithms)}
+    curves = [(run, details[str(run["training_run_id"])]["curve"]) for run in learned_runs]
+    last = max(decisions for _, curve in curves for decisions, _ in curve) or 1
+    top = max(score for _, curve in curves for _, score in curve) or 1.0
     learning = (
-        '<line x1="70" y1="460" x2="920" y2="460" class="axis"/>'
-        '<line x1="70" y1="70" x2="70" y2="460" class="axis"/>'
+        '<line x1="90" y1="450" x2="920" y2="450" class="axis"/>'
+        '<line x1="90" y1="90" x2="90" y2="450" class="axis"/>'
+        '<text x="90" y="474" class="label">0</text>'
+        f'<text x="920" y="474" class="label" text-anchor="end">{last:,} decisions</text>'
+        f'<text x="82" y="95" class="label" text-anchor="end">{top:,.0f}</text>'
+        '<text x="82" y="454" class="label" text-anchor="end">0</text>'
     )
-    for index, (run, points) in enumerate(aligned):
+    for index, name in enumerate(algorithms):
+        learning += (
+            f'<rect x="{90 + index * 300}" y="60" width="16" height="4" fill="{colors[name]}"/>'
+            f'<text x="{112 + index * 300}" y="67" class="label">{name}</text>'
+        )
+    for run, curve in curves:
         coordinates = " ".join(
-            f"{70 + frame / maximum_frame * 850:.1f},{460 - score / maximum_score * 370:.1f}"
-            for frame, score in points
+            f"{90 + decisions / last * 830:.1f},{450 - score / top * 360:.1f}"
+            for decisions, score in curve
         )
         learning += (
             f'<polyline points="{coordinates}" fill="none" '
-            f'stroke="{colors[index % len(colors)]}" stroke-width="3" opacity=".9"/>'
-            f'<rect x="{82 + index * 158}" y="54" width="12" height="4" '
-            f'fill="{colors[index % len(colors)]}"/>'
-            f'<text x="{100 + index * 158}" y="61" class="label">'
-            f"seed {run['training_seed']}</text>"
+            f'stroke="{colors[str(run["algorithm_id"])]}" stroke-width="2" opacity=".75"/>'
         )
-    learning += (
-        f'<text x="840" y="492" class="label">frames {maximum_frame:,}</text>'
-        f'<text x="76" y="88" class="label">score {maximum_score:.0f}</text>'
-    )
     (figure_dir / "learning_curves.svg").write_text(
-        _svg_document("Learning curves by environment frames", learning),
+        _svg_document("Checkpoint score while training, one line per seed", learning),
         encoding="utf-8",
     )
 
@@ -293,32 +263,33 @@ def _write_figures(
             f"{float(values['rate']):.1%}</text>"
         )
     (figure_dir / "failure_taxonomy.svg").write_text(
-        _svg_document("Held-out ending reasons", failures), encoding="utf-8"
+        _svg_document("How unseen games ended, all trained agents", failures), encoding="utf-8"
     )
 
     distributions = ""
-    run_means = {
-        str(run["training_run_id"]): statistics.fmean(
-            float(row["score"]) for row in details[str(run["training_run_id"])]["evaluation"]
-        )
-        for run in runs
-    }
-    maximum_mean = max(run_means.values()) or 1.0
+    maximum_mean = max(float(run["mean_score"]) for run in runs) or 1.0
+    slot = min(130.0, 840 / len(runs))
     for index, run in enumerate(runs):
-        x = 90 + index * min(130, 800 / max(1, len(runs)))
-        height = run_means[str(run["training_run_id"])] / maximum_mean * 330
-        label = (
-            str(run["algorithm_id"])
-            if int(run["train_frames"]) == 0
-            else f"s{run['training_seed']}"
-        )
+        learned = int(run["train_decisions"]) > 0
+        name = str(run["algorithm_id"])
+        x = 70 + index * slot
+        height = float(run["mean_score"]) / maximum_mean * 310
+        label = f"s{run['training_seed']}" if learned else name
+        middle = x + slot * 0.4
         distributions += (
-            f'<rect x="{x:.1f}" y="{450 - height:.1f}" width="72" height="{height:.1f}" '
-            f'fill="{colors[index % len(colors)]}"/>'
-            f'<text x="{x:.1f}" y="476" class="label">{label}</text>'
+            f'<rect x="{x:.1f}" y="{450 - height:.1f}" width="{slot * 0.8:.1f}" '
+            f'height="{height:.1f}" fill="{colors.get(name, "#7b828a")}"/>'
+            f'<text x="{middle:.1f}" y="{442 - height:.1f}" class="label" '
+            f'text-anchor="middle">{float(run["mean_score"]):.0f}</text>'
+            f'<text x="{middle:.1f}" y="472" class="label" text-anchor="middle">{label}</text>'
+        )
+    for index, name in enumerate(algorithms):
+        distributions += (
+            f'<rect x="{70 + index * 300}" y="60" width="16" height="10" fill="{colors[name]}"/>'
+            f'<text x="{94 + index * 300}" y="70" class="label">{name}</text>'
         )
     (figure_dir / "score_distributions.svg").write_text(
-        _svg_document("Held-out mean score by training seed", distributions),
+        _svg_document("Mean score on unseen games", distributions),
         encoding="utf-8",
     )
 
@@ -348,34 +319,32 @@ def generate_report(
         "training-run means are summarized across seeds. The 95% interval is a "
         "seeded 10,000-sample percentile bootstrap over those run means.",
         "",
-        "Training sample cost is indexed by environment frames. Learning-curve "
-        "area uses the same frame axis, and every published run row carries its "
+        "Training sample cost is indexed by decisions. Learning-curve "
+        "area uses the same axis, and every published run row carries its "
         "manifest path and selected checkpoint SHA-256.",
         "",
         "## Held-out results",
         "",
-        "| Algorithm | Runs | Episodes | Mean | 95% CI | Mean AUC |",
+        "| Algorithm | Runs | Games | Reached time limit | Mean | 95% CI |",
         "| --- | ---: | ---: | ---: | ---: | ---: |",
     ]
     for summary in summaries:
         lines.append(
             f"| {summary['algorithm_id']} | {summary['training_runs']} | "
-            f"{summary['evaluation_episodes']} | {summary['mean_score']:.2f} | "
-            f"[{summary['ci95_low']:.2f}, {summary['ci95_high']:.2f}] | "
-            f"{summary['mean_learning_auc']:.0f} |"
+            f"{summary['evaluation_episodes']} | {summary['survived']} | "
+            f"{summary['mean_score']:.2f} | "
+            f"[{summary['ci95_low']:.2f}, {summary['ci95_high']:.2f}] |"
         )
-    candidates = [
-        summary for summary in summaries if summary["algorithm_id"] not in {"random", "rule"}
-    ]
+    candidates = [summary for summary in summaries if summary["algorithm_id"] not in BASELINES]
     baselines = {
         str(summary["algorithm_id"]): summary
         for summary in summaries
-        if summary["algorithm_id"] in {"random", "rule"}
+        if summary["algorithm_id"] in BASELINES
     }
     if candidates and baselines:
         selected = max(candidates, key=lambda summary: float(summary["mean_score"]))
         lines.extend(["", "## Baseline comparisons", ""])
-        for name in ("random", "rule"):
+        for name in BASELINES:
             if name not in baselines:
                 continue
             baseline = baselines[name]
@@ -434,7 +403,7 @@ def generate_report(
                 "",
                 "Episode scores are averaged within each trained policy before "
                 "independent training-run means are summarized. Learning AUC uses "
-                "environment frames on the x-axis. Checkpoint and manifest identities "
+                "decisions on the x-axis. Checkpoint and manifest identities "
                 "below make every value traceable.",
             ]
         )
@@ -443,14 +412,14 @@ def generate_report(
             "",
             "## Run provenance",
             "",
-            "| Run | Seed | Mean | Frames | Checkpoint SHA-256 | Manifest SHA-256 / path |",
+            "| Run | Seed | Mean | Decisions | Checkpoint SHA-256 | Manifest SHA-256 / path |",
             "| --- | ---: | ---: | ---: | --- | --- |",
         ]
     )
     for run in runs:
         lines.append(
             f"| {run['training_run_id']} | {run['training_seed']} | "
-            f"{run['mean_score']:.2f} | {run['train_frames']} | "
+            f"{run['mean_score']:.2f} | {run['train_decisions']} | "
             f"`{str(run['checkpoint_sha256'])[:12]}` | "
             f"`{str(run['manifest_sha256'])[:12]}` / `{run['manifest_path']}` |"
         )

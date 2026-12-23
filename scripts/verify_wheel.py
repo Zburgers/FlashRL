@@ -58,25 +58,8 @@ def verify(
                 str(python),
                 "-c",
                 (
-                    "from flashrl.envs import DinoEnv; "
-                    "env=DinoEnv(max_episode_steps=2, seed=3); "
-                    "obs,_=env.reset(seed=3); "
-                    "assert env.observation_space.contains(obs); "
-                    "env.step(0); env.close()"
-                ),
-            ],
-            cwd=root,
-            check=True,
-        )
-        subprocess.run(
-            [
-                str(python),
-                "-c",
-                (
                     "from importlib.resources import files; "
-                    "assets=files('flashrl.demo.static'); "
-                    "assert all(assets.joinpath(name).is_file() "
-                    "for name in ('index.html','app.js','styles.css'))"
+                    "assert files('flashrl.envs').joinpath('bridge.js').is_file()"
                 ),
             ],
             cwd=root,

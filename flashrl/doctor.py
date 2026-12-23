@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import platform
 import tempfile
-from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +12,7 @@ import gymnasium
 import torch
 
 from flashrl import __version__
+from flashrl.envs.chrome import ChromeDino
 
 
 def _directory_status(path: Path) -> dict[str, Any]:
@@ -28,6 +28,16 @@ def _directory_status(path: Path) -> dict[str, Any]:
     return {"path": str(path.resolve()), "writable": writable}
 
 
+def _chrome_version() -> str:
+    """Open the real game once: the only check that proves training can work here."""
+
+    try:
+        with ChromeDino() as chrome:
+            return chrome.browser_version
+    except Exception as error:
+        return f"unavailable: {str(error).splitlines()[0]}"
+
+
 def collect_diagnostics(artifact_dir: str | Path = "runs") -> dict[str, Any]:
     return {
         "flashrl_version": __version__,
@@ -36,8 +46,5 @@ def collect_diagnostics(artifact_dir: str | Path = "runs") -> dict[str, Any]:
         "gymnasium_version": gymnasium.__version__,
         "compute_device": "cuda" if torch.cuda.is_available() else "cpu",
         "artifact_directory": _directory_status(Path(artifact_dir)),
-        "optional_features": {
-            "browser": find_spec("playwright") is not None,
-            "ppo": find_spec("stable_baselines3") is not None,
-        },
+        "chrome_version": _chrome_version(),
     }

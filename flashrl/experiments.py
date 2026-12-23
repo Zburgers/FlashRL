@@ -1,24 +1,18 @@
-"""Declarative, reproducible FlashRL experiment matrices."""
+"""Run a declared matrix of agents and seeds, then test each on the same held-out games."""
 
 from __future__ import annotations
 
 import json
-import os
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, fields
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from flashrl.agents.dqn.train import DQNConfig, git_commit, git_dirty, train_dqn
 from flashrl.artifacts import RunManifest, atomic_write_json, sha256_file
-from flashrl.benchmark.evaluate import (
-    evaluate_checkpoint,
-    evaluate_policy,
-    make_agent,
-    write_results,
-)
-from flashrl.envs import DinoEnv
+from flashrl.envs.chrome import ChromeDino
+from flashrl.evaluation import BASELINES, EVALUATION_SEED, play, write_games
+from flashrl.training import AGENTS, SELECTION_SEED, TrainConfig, git, load_agent, train
 
 
 class ExperimentConfigurationError(ValueError):
@@ -26,308 +20,151 @@ class ExperimentConfigurationError(ValueError):
 
 
 @dataclass(frozen=True)
-class ExperimentJob:
-    """One fully expanded training and evaluation job."""
+class Job:
+    """One learned run, or one baseline when ``config`` is None."""
 
     run_id: str
-    variant_name: str
-    config: DQNConfig
-    evaluation_episodes: int
-    evaluation_seed_base: int
+    run_dir: Path
+    seeds: range
+    config: TrainConfig | None = None
+    baseline: str = ""
 
 
-def load_experiment(path: str | Path) -> dict[str, Any]:
-    """Load the JSON-compatible subset of YAML used by FlashRL.
-
-    JSON is valid YAML, keeps the core package dependency-free beyond the RL
-    stack, and provides one deterministic representation for experiment files.
-    """
-
+def load_experiment(path: str | Path) -> list[Job]:
     try:
-        payload = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ExperimentConfigurationError(f"Cannot load experiment: {exc}") from exc
-    if not isinstance(payload, dict):
-        raise ExperimentConfigurationError("Experiment root must be an object")
-    return payload
+        return expand(json.loads(Path(path).read_text(encoding="utf-8")))
+    except (OSError, json.JSONDecodeError) as error:
+        raise ExperimentConfigurationError(f"Cannot load experiment: {error}") from error
 
 
-def _require_mapping(value: Any, field: str) -> dict[str, Any]:
-    if not isinstance(value, dict):
-        raise ExperimentConfigurationError(f"{field} must be an object")
-    return value
+def expand(spec: dict[str, Any]) -> list[Job]:
+    """Turn variants x seeds, plus baselines, into jobs in declaration order."""
 
-
-def expand_jobs(configuration: dict[str, Any]) -> list[ExperimentJob]:
-    """Expand a variant-by-seed matrix in stable declaration order."""
-
-    name = configuration.get("name")
-    output_dir = configuration.get("output_dir")
-    seeds = configuration.get("seeds")
-    variants = configuration.get("variants")
-    evaluation = _require_mapping(configuration.get("evaluation", {}), "evaluation")
-    base = _require_mapping(configuration.get("base", {}), "base")
-    if not isinstance(name, str) or not name:
-        raise ExperimentConfigurationError("name must be a non-empty string")
-    if not isinstance(output_dir, str) or not output_dir:
-        raise ExperimentConfigurationError("output_dir must be a non-empty string")
-    if not isinstance(seeds, list) or not seeds or not all(isinstance(seed, int) for seed in seeds):
-        raise ExperimentConfigurationError("seeds must be a non-empty integer list")
-    if len(set(seeds)) != len(seeds):
+    missing = {"name", "seeds", "variants"} - set(spec)
+    unknown = set(spec) - {
+        "name", "seeds", "variants", "baselines", "output_dir", "evaluation_games",
+        "evaluation_seed", "selection_every", "selection_games",
+    }  # fmt: skip
+    if missing or unknown:
+        raise ExperimentConfigurationError(f"Missing {sorted(missing)}, unknown {sorted(unknown)}")
+    if len(set(spec["seeds"])) != len(spec["seeds"]):
         raise ExperimentConfigurationError("Duplicate training seed")
-    if not isinstance(variants, list) or not variants:
-        raise ExperimentConfigurationError("variants must be a non-empty list")
+    names = [variant["name"] for variant in spec["variants"]]
+    if len(set(names)) != len(names):
+        raise ExperimentConfigurationError("Duplicate variant")
+    root = Path(spec.get("output_dir", "runs")) / spec["name"]
+    # Tuning studies must set their own evaluation_seed, so the final games stay unseen.
+    first = spec.get("evaluation_seed", EVALUATION_SEED)
+    evaluation = range(first, first + spec.get("evaluation_games", 100))
+    selection_games = spec.get("selection_games", 20)
+    if SELECTION_SEED + selection_games > first:
+        raise ExperimentConfigurationError("Selection games overlap the evaluation games")
 
-    valid_fields = {field.name for field in fields(DQNConfig)}
-    unknown_base = sorted(set(base) - valid_fields)
-    if unknown_base:
-        raise ExperimentConfigurationError(
-            "Unknown DQN configuration field: " + ", ".join(unknown_base)
-        )
-    evaluation_episodes = evaluation.get("episodes", 100)
-    evaluation_seed_base = evaluation.get("seed_base", 100_000)
-    if not isinstance(evaluation_episodes, int) or evaluation_episodes <= 0:
-        raise ExperimentConfigurationError("evaluation.episodes must be positive")
-    if not isinstance(evaluation_seed_base, int) or evaluation_seed_base < 0:
-        raise ExperimentConfigurationError("evaluation.seed_base must be non-negative")
-
-    jobs: list[ExperimentJob] = []
-    seen_variants: set[str] = set()
-    for variant in variants:
-        variant = _require_mapping(variant, "variant")
-        variant_name = variant.get("name")
-        if not isinstance(variant_name, str) or not variant_name:
-            raise ExperimentConfigurationError("variant name must be a non-empty string")
-        if variant_name in seen_variants:
-            raise ExperimentConfigurationError(f"Duplicate variant: {variant_name}")
-        seen_variants.add(variant_name)
-        overrides = _require_mapping(variant.get("overrides", {}), "variant overrides")
-        unknown = sorted(set(overrides) - valid_fields)
-        if unknown:
-            raise ExperimentConfigurationError(
-                "Unknown DQN configuration field: " + ", ".join(unknown)
+    jobs = []
+    for variant in spec["variants"]:
+        algorithm = variant.get("algorithm")
+        if algorithm not in AGENTS:
+            raise ExperimentConfigurationError(f"Unknown algorithm: {algorithm}")
+        options = variant.get("agent", {})
+        extra = set(options) - {field.name for field in fields(AGENTS[algorithm][1])}
+        if extra:
+            raise ExperimentConfigurationError(f"Unknown {algorithm} option: {sorted(extra)}")
+        for seed in spec["seeds"]:
+            run_id = f"{variant['name']}-seed{seed}"
+            config = TrainConfig(
+                algorithm=algorithm,
+                seed=seed,
+                run_id=run_id,
+                output_dir=str(root),
+                selection_every=spec.get("selection_every", 100_000),
+                selection_games=selection_games,
+                agent=options,
             )
-        for seed in seeds:
-            run_id = f"{name}-{variant_name}-seed{seed}"
-            config_values = (
-                base
-                | overrides
-                | {
-                    "seed": seed,
-                    "output_dir": output_dir,
-                    "run_id": run_id,
-                }
-            )
-            try:
-                config = DQNConfig(**config_values)
-            except TypeError as exc:
-                raise ExperimentConfigurationError(str(exc)) from exc
-            jobs.append(
-                ExperimentJob(
-                    run_id=run_id,
-                    variant_name=variant_name,
-                    config=config,
-                    evaluation_episodes=evaluation_episodes,
-                    evaluation_seed_base=evaluation_seed_base,
-                )
-            )
+            jobs.append(Job(run_id, root / run_id, evaluation, config))
+    for baseline in spec.get("baselines", []):
+        if baseline not in BASELINES:
+            raise ExperimentConfigurationError(f"Unknown baseline: {baseline}")
+        run_id = f"{baseline}-baseline"
+        jobs.append(Job(run_id, root / run_id, evaluation, baseline=baseline))
     return jobs
 
 
-def _completed_evaluation(run_dir: Path) -> bool:
-    manifest_path = run_dir / "manifest.json"
-    results_path = run_dir / "eval_results.jsonl"
-    if not manifest_path.is_file() or not results_path.is_file():
-        return False
-    try:
-        return json.loads(manifest_path.read_text(encoding="utf-8")).get("status") == "completed"
-    except (OSError, json.JSONDecodeError):
-        return False
-
-
-def _execute_job(job: ExperimentJob, resume: bool) -> dict[str, Any]:
-    run_dir = Path(job.config.output_dir) / job.run_id
-    if resume and _completed_evaluation(run_dir):
-        return {
-            "run_id": job.run_id,
-            "variant": job.variant_name,
-            "status": "skipped",
-            "reason": "completed",
-        }
-
-    best_path = run_dir / "best.pt"
-    last_path = run_dir / "last.pt"
-    manifest_path = run_dir / "manifest.json"
-    if resume and best_path.is_file() and manifest_path.is_file():
-        training = {"best_checkpoint_path": str(best_path), "manifest_path": str(manifest_path)}
-    else:
-        resume_path = last_path if resume and last_path.is_file() else None
-        training = train_dqn(job.config, resume_path=resume_path)
-
-    rows = evaluate_checkpoint(
-        training["best_checkpoint_path"],
-        episodes=job.evaluation_episodes,
-        eval_seed=job.evaluation_seed_base,
-        phase="heldout",
+def is_complete(run_dir: Path) -> bool:
+    manifest = run_dir / "manifest.json"
+    return (run_dir / "eval_results.jsonl").is_file() and (
+        json.loads(manifest.read_text(encoding="utf-8")).get("status") == "completed"
     )
-    csv_path = run_dir / "eval_results.csv"
-    jsonl_path = run_dir / "eval_results.jsonl"
-    write_results(rows, csv_path, jsonl_path)
 
-    manifest_path = Path(training["manifest_path"])
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    artifacts = manifest.setdefault("artifacts", {})
-    for path in (csv_path, jsonl_path):
-        artifacts[path.name] = {
-            "path": path.name,
-            "sha256": sha256_file(path),
-        }
-    atomic_write_json(manifest_path, manifest)
-    return {
-        "run_id": job.run_id,
-        "variant": job.variant_name,
-        "status": "completed",
-        "train_frames": manifest.get("train_frames", 0),
-        "evaluation_episodes": len(rows),
-        "run_dir": str(run_dir),
+
+def evaluate_run(run_dir: Path, seeds: range) -> None:
+    """Play the held-out games with a finished run's selected checkpoint."""
+
+    agent, checkpoint = load_agent(run_dir / "best.pt")
+    identity = {
+        "training_run_id": checkpoint["run_id"],
+        "experiment_id": checkpoint["experiment_id"],
+        "algorithm_id": checkpoint["algorithm_id"],
+        "training_seed": checkpoint["training_seed"],
+        "checkpoint_sha256": sha256_file(run_dir / "best.pt"),
     }
+    with ChromeDino(2) as chrome:
+        rows = play(chrome, agent.policy(), seeds, identity)
+    manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    for path in write_games(rows, run_dir):
+        manifest["artifacts"][path.name] = {"path": path.name, "sha256": sha256_file(path)}
+    atomic_write_json(run_dir / "manifest.json", manifest)
 
 
-def _baseline_names(configuration: dict[str, Any]) -> list[str]:
-    baselines = configuration.get("baselines", [])
-    if not isinstance(baselines, list) or not all(
-        baseline in {"random", "rule"} for baseline in baselines
-    ):
-        raise ExperimentConfigurationError("baselines may contain only random and rule")
-    if len(set(baselines)) != len(baselines):
-        raise ExperimentConfigurationError("Duplicate baseline")
-    return baselines
-
-
-def _execute_baseline(configuration: dict[str, Any], baseline: str, resume: bool) -> dict[str, Any]:
-    run_id = f"{configuration['name']}-{baseline}-baseline"
-    run_dir = Path(str(configuration["output_dir"])) / run_id
-    if resume and _completed_evaluation(run_dir):
-        return {
-            "run_id": run_id,
-            "variant": "baseline",
-            "agent": baseline,
-            "status": "skipped",
-            "reason": "completed",
-        }
-
-    base = _require_mapping(configuration.get("base", {}), "base")
-    evaluation = _require_mapping(configuration.get("evaluation", {}), "evaluation")
-    episodes = int(evaluation.get("episodes", 100))
-    eval_seed = int(evaluation.get("seed_base", 100_000))
-    env = DinoEnv(
-        obs_mode=str(base.get("obs_mode", "state")),
-        action_mode=str(base.get("action_mode", "full")),
-        backend="sim",
-        max_episode_steps=int(base.get("max_episode_steps", 1000)),
-        seed=0,
-    )
-    agent = make_agent(baseline, env, seed=0)
-    started = datetime.now(timezone.utc)
-    try:
-        rows = evaluate_policy(
-            agent,
-            env,
-            episodes=episodes,
-            eval_seed=eval_seed,
-            run_id=f"{run_id}-eval",
-            agent_name=baseline,
-            algorithm=baseline,
-            phase="heldout",
-            identity={
-                "training_run_id": run_id,
-                "experiment_id": f"{baseline}-baseline",
-                "algorithm_id": baseline,
-                "training_seed": 0,
-                "training_git_commit": git_commit(),
-                "train_frames": 0,
-            },
-        )
-    finally:
-        env.close()
-    run_dir.mkdir(parents=True, exist_ok=True)
-    csv_path = run_dir / "eval_results.csv"
-    jsonl_path = run_dir / "eval_results.jsonl"
-    write_results(rows, csv_path, jsonl_path)
-    completed = datetime.now(timezone.utc)
+def evaluate_baseline(job: Job) -> None:
+    started = datetime.now(timezone.utc).isoformat()
+    identity = {
+        "training_run_id": job.run_id,
+        "experiment_id": job.run_id,
+        "algorithm_id": job.baseline,
+        "training_seed": 0,
+        "checkpoint_sha256": "",
+    }
+    with ChromeDino(2) as chrome:
+        rows = play(chrome, {"kind": job.baseline}, job.seeds, identity)
+        browser_version = chrome.browser_version
     manifest = RunManifest(
-        run_id=run_id,
-        experiment_id=f"{baseline}-baseline",
-        algorithm_id=baseline,
+        run_id=job.run_id,
+        experiment_id=job.run_id,
+        algorithm_id=job.baseline,
         hyperparameter_hash="",
         training_seed=0,
-        training_git_commit=git_commit(),
-        git_dirty=git_dirty(),
-        started_at=started.isoformat(),
+        training_git_commit=git("rev-parse", "HEAD"),
+        git_dirty=bool(git("status", "--porcelain")),
+        started_at=started,
+        browser_version=browser_version,
         status="completed",
-        completed_at=completed.isoformat(),
-        config={
-            "agent": baseline,
-            "evaluation_episodes": episodes,
-            "evaluation_seed_base": eval_seed,
-        },
+        completed_at=datetime.now(timezone.utc).isoformat(),
         artifacts={
             path.name: {"path": path.name, "sha256": sha256_file(path)}
-            for path in (csv_path, jsonl_path)
+            for path in write_games(rows, job.run_dir)
         },
     )
-    atomic_write_json(run_dir / "manifest.json", manifest.to_dict())
-    return {
-        "run_id": run_id,
-        "variant": "baseline",
-        "agent": baseline,
-        "status": "completed",
-        "evaluation_episodes": len(rows),
-        "run_dir": str(run_dir),
-    }
+    atomic_write_json(job.run_dir / "manifest.json", manifest.to_dict())
 
 
-def execute_experiment(
-    configuration: dict[str, Any],
-    *,
-    dry_run: bool = False,
-    resume: bool = False,
-    workers: int = 1,
-) -> list[dict[str, Any]]:
-    """Execute or describe a reproducible local experiment matrix."""
+def run_job(job: Job, resume: bool = False) -> str:
+    """Run one job. A run that was cut off starts again from the beginning."""
 
-    jobs = expand_jobs(configuration)
-    baselines = _baseline_names(configuration)
-    maximum_workers = max(1, os.cpu_count() or 1)
-    if not isinstance(workers, int) or not 1 <= workers <= maximum_workers:
-        raise ExperimentConfigurationError(f"workers must be between 1 and {maximum_workers}")
-    if dry_run:
-        records = [
-            {
-                "run_id": job.run_id,
-                "variant": job.variant_name,
-                "seed": job.config.seed,
-                "status": "planned",
-                "episodes": job.config.episodes,
-                "evaluation_episodes": job.evaluation_episodes,
-            }
-            for job in jobs
-        ]
-        records.extend(
-            {
-                "run_id": f"{configuration['name']}-{baseline}-baseline",
-                "variant": "baseline",
-                "agent": baseline,
-                "status": "planned",
-                "evaluation_episodes": jobs[0].evaluation_episodes,
-            }
-            for baseline in baselines
-        )
-        return records
-    if workers == 1:
-        records = [_execute_job(job, resume) for job in jobs]
+    if resume and is_complete(job.run_dir):
+        return f"{job.run_id}: already complete"
+    if job.config is None:
+        evaluate_baseline(job)
     else:
-        with ProcessPoolExecutor(max_workers=workers) as executor:
-            records = list(executor.map(_execute_job, jobs, [resume] * len(jobs)))
-    records.extend(_execute_baseline(configuration, baseline, resume) for baseline in baselines)
-    return records
+        train(job.config)
+        evaluate_run(job.run_dir, job.seeds)
+    return f"{job.run_id}: done"
+
+
+def run_experiment(jobs: list[Job], *, resume: bool = False, workers: int = 1) -> None:
+    if workers == 1:
+        for job in jobs:
+            print(run_job(job, resume), flush=True)
+        return
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        for message in pool.map(run_job, jobs, [resume] * len(jobs)):
+            print(message, flush=True)

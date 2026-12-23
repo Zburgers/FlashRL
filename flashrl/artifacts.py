@@ -17,10 +17,9 @@ from flashrl.schemas import (
     ENVIRONMENT_VERSION,
     OBSERVATION_SCHEMA_VERSION,
     REWARD_SCHEMA_VERSION,
-    SIMULATOR_VERSION,
 )
 
-MANIFEST_SCHEMA_VERSION = 2
+MANIFEST_SCHEMA_VERSION = 3
 
 
 def sha256_file(path: Path) -> str:
@@ -67,12 +66,12 @@ class RunManifest:
     schema_version: int = MANIFEST_SCHEMA_VERSION
     environment_id: str = ENVIRONMENT_ID
     environment_version: int = ENVIRONMENT_VERSION
-    simulator_version: int = SIMULATOR_VERSION
+    browser_version: str = ""
     observation_schema_version: int = OBSERVATION_SCHEMA_VERSION
     action_schema_version: int = ACTION_SCHEMA_VERSION
     reward_schema_version: int = REWARD_SCHEMA_VERSION
     status: str = "running"
-    train_frames: int = 0
+    train_decisions: int = 0
     wall_clock_train_s: float = 0.0
     completed_at: str | None = None
     config: dict[str, Any] = field(default_factory=dict)

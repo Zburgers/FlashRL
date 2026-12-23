@@ -1,5 +1,5 @@
-"""Environment entrypoints."""
+"""The real Chrome Dino environment."""
 
-from flashrl.envs.dino_env import DinoEnv
+from flashrl.envs.chrome import ChromeDino, ChromeDinoEnv
 
-__all__ = ["DinoEnv"]
+__all__ = ["ChromeDino", "ChromeDinoEnv"]

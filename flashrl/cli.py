@@ -1,4 +1,4 @@
-"""Canonical command-line interface for FlashRL."""
+"""Command-line interface for FlashRL."""
 
 from __future__ import annotations
 
@@ -8,139 +8,105 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from flashrl import __version__
-from flashrl.benchmark import aggregate, evaluate, train
-from flashrl.doctor import collect_diagnostics
+from flashrl.evaluation import BASELINES, EVALUATION_SEED
 
 
-def _run_doctor(args: argparse.Namespace) -> dict:
-    diagnostics = collect_diagnostics(args.artifact_dir)
-    print(json.dumps(diagnostics, indent=2))
-    return diagnostics
+def _train(args: argparse.Namespace) -> None:
+    from flashrl.training import TrainConfig, train
+
+    options = json.loads(args.options)
+    if args.decisions:
+        options["total_decisions"] = args.decisions
+    config = TrainConfig(
+        algorithm=args.algorithm, seed=args.seed, output_dir=args.output_dir, agent=options
+    )
+    print(json.dumps(train(config), indent=2))
 
 
-def _run_demo(args: argparse.Namespace) -> None:
-    from flashrl.demo.server import record_demo, run_demo
+def _evaluate(args: argparse.Namespace) -> None:
+    from flashrl.envs.chrome import ChromeDino
+    from flashrl.evaluation import play, summarize
+    from flashrl.training import load_agent
 
-    if args.record:
-        record_demo(
-            policy_name=args.policy,
-            checkpoint=args.checkpoint or None,
-            seed=args.seed,
-            output=args.record,
-            max_frames=args.max_record_frames,
+    policy = load_agent(args.policy)[0].policy() if args.policy not in BASELINES else None
+    with ChromeDino(args.pages) as chrome:
+        rows = play(
+            chrome,
+            policy or {"kind": args.policy},
+            range(args.seed, args.seed + args.games),
+            {"policy": args.policy},
         )
-        return
-
-    run_demo(
-        policy_name=args.policy,
-        checkpoint=args.checkpoint or None,
-        seed=args.seed,
-        host=args.host,
-        port=args.port,
-        open_browser=not args.no_open,
-    )
+    print(json.dumps(summarize(rows), indent=2))
 
 
-def _run_experiment(args: argparse.Namespace) -> list[dict]:
-    from flashrl.experiments import execute_experiment, load_experiment
+def _experiment(args: argparse.Namespace) -> None:
+    from flashrl.experiments import load_experiment, run_experiment
 
-    records = execute_experiment(
-        load_experiment(args.configuration),
-        dry_run=args.dry_run,
-        resume=args.resume,
-        workers=args.workers,
-    )
-    print(json.dumps(records, indent=2))
-    return records
+    jobs = load_experiment(args.configuration)
+    if args.dry_run:
+        print("\n".join(job.run_id for job in jobs))
+    else:
+        run_experiment(jobs, resume=args.resume, workers=args.workers)
 
 
-def _run_analysis(args: argparse.Namespace):
+def _analyze(args: argparse.Namespace) -> None:
     from flashrl.analysis import generate_report
 
-    return generate_report(
-        args.run_dir,
-        out=args.out,
-        publish_data=args.publish_data or None,
-    )
+    generate_report(args.run_dir, out=args.out, publish_data=args.publish_data)
+
+
+def _doctor(args: argparse.Namespace) -> None:
+    from flashrl.doctor import collect_diagnostics
+
+    print(json.dumps(collect_diagnostics(args.artifact_dir), indent=2))
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="flashrl",
-        description="Reproducible reinforcement learning for the FlashRL Dino simulator.",
+        prog="flashrl", description="Reinforcement learning on Chrome's own Dino game."
     )
-    parser.add_argument(
-        "--version",
-        action="version",
-        version=f"%(prog)s {__version__}",
-    )
-    commands = parser.add_subparsers(dest="command")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    commands = parser.add_subparsers(dest="command", required=True)
 
-    train_parser = commands.add_parser(
-        "train", description="Train a versioned FlashRL DQN experiment."
-    )
-    train.configure_parser(train_parser)
-    train_parser.set_defaults(handler=train.run)
+    train = commands.add_parser("train", help="train one agent on real chrome://dino")
+    train.add_argument("algorithm", choices=["ppo", "dqn"])
+    train.add_argument("--decisions", type=int, help="how many decisions to train for")
+    train.add_argument("--seed", type=int, default=0)
+    train.add_argument("--options", default="{}", help='agent settings as JSON: {"gamma": 0.98}')
+    train.add_argument("--output-dir", default="runs")
+    train.set_defaults(handler=_train)
 
-    evaluate_parser = commands.add_parser(
-        "evaluate", description="Evaluate baselines or a trained checkpoint."
-    )
-    evaluate.configure_parser(evaluate_parser)
-    evaluate_parser.set_defaults(handler=evaluate.run)
+    evaluate = commands.add_parser("evaluate", help="score a checkpoint or a baseline")
+    evaluate.add_argument("policy", help=f"a best.pt file, or one of {', '.join(BASELINES)}")
+    evaluate.add_argument("--games", type=int, default=20)
+    evaluate.add_argument("--seed", type=int, default=EVALUATION_SEED)
+    evaluate.add_argument("--pages", type=int, default=2)
+    evaluate.set_defaults(handler=_evaluate)
 
-    aggregate_parser = commands.add_parser(
-        "aggregate", description="Aggregate compatible benchmark results safely."
-    )
-    aggregate.configure_parser(aggregate_parser)
-    aggregate_parser.set_defaults(handler=aggregate.run)
+    experiment = commands.add_parser("experiment", help="run a matrix of agents and seeds")
+    experiment.add_argument("configuration", type=Path)
+    experiment.add_argument("--dry-run", action="store_true")
+    experiment.add_argument("--resume", action="store_true", help="skip finished runs")
+    experiment.add_argument("--workers", type=int, default=1)
+    experiment.set_defaults(handler=_experiment)
 
-    doctor_parser = commands.add_parser(
-        "doctor", description="Inspect the local FlashRL experiment environment."
-    )
-    doctor_parser.add_argument("--artifact-dir", type=Path, default=Path("runs"))
-    doctor_parser.set_defaults(handler=_run_doctor)
+    analyze = commands.add_parser("analyze", help="write a report from finished runs")
+    analyze.add_argument("run_dir", type=Path)
+    analyze.add_argument("--out", type=Path, default=Path("reports/experiment.md"))
+    analyze.add_argument("--publish-data", type=Path)
+    analyze.set_defaults(handler=_analyze)
 
-    demo_parser = commands.add_parser(
-        "demo", description="Launch the live learned-policy simulator demo."
-    )
-    demo_parser.add_argument("--checkpoint", default="")
-    demo_parser.add_argument("--policy", choices=["rule", "random", "dqn"], default="rule")
-    demo_parser.add_argument("--seed", type=int, default=0)
-    demo_parser.add_argument("--host", default="127.0.0.1")
-    demo_parser.add_argument("--port", type=int, default=8765)
-    demo_parser.add_argument("--no-open", action="store_true")
-    demo_parser.add_argument("--record", type=Path, default=None)
-    demo_parser.add_argument("--max-record-frames", type=int, default=500)
-    demo_parser.set_defaults(handler=_run_demo)
-
-    experiment_parser = commands.add_parser(
-        "experiment", description="Run a reproducible RL experiment matrix."
-    )
-    experiment_parser.add_argument("configuration", type=Path)
-    experiment_parser.add_argument("--dry-run", action="store_true")
-    experiment_parser.add_argument("--resume", action="store_true")
-    experiment_parser.add_argument("--workers", type=int, default=1)
-    experiment_parser.set_defaults(handler=_run_experiment)
-
-    analyze_parser = commands.add_parser(
-        "analyze", description="Generate a traceable RL research report."
-    )
-    analyze_parser.add_argument("run_dir", type=Path)
-    analyze_parser.add_argument("--out", type=Path, default=Path("reports/experiment.md"))
-    analyze_parser.add_argument("--publish-data", type=Path, default=None)
-    analyze_parser.set_defaults(handler=_run_analysis)
+    doctor = commands.add_parser("doctor", help="check that this machine can run FlashRL")
+    doctor.add_argument("--artifact-dir", type=Path, default=Path("runs"))
+    doctor.set_defaults(handler=_doctor)
     return parser
 
 
-def main(argv: Sequence[str] | None = None):
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    if not hasattr(args, "handler"):
-        parser.print_help()
-        return 0
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     args.handler(args)
     return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
