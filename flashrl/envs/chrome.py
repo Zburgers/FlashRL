@@ -58,9 +58,13 @@ def decode_rollout(text: str) -> Rollout:
 
 
 class ChromeDino:
-    """A headless Chrome with one or more independent copies of the real game."""
+    """Chrome with one or more independent copies of the real game.
 
-    def __init__(self, pages: int = 1, *, headless: bool = True) -> None:
+    With ``live`` the game runs by itself at normal speed, and only ``watch`` can be used.
+    """
+
+    def __init__(self, pages: int = 1, *, live: bool = False, headless: bool = True) -> None:
+        self.live = live
         self._loop = asyncio.new_event_loop()
         self._playwright = None
         self._browser = None
@@ -86,6 +90,8 @@ class ChromeDino:
         from playwright.async_api import Error
 
         page = await self._browser.new_page(viewport={"width": 800, "height": 400})
+        if self.live:
+            await self._connect_keyboard(page)
         bridge = files("flashrl.envs").joinpath("bridge.js").read_text(encoding="utf-8")
         try:
             await page.goto(URL)
@@ -97,12 +103,29 @@ class ChromeDino:
         for _ in range(200):
             try:
                 if page.url.startswith("chrome-error:"):
-                    await page.evaluate(bridge)
+                    await page.evaluate(bridge, self.live)
                     return page
             except Error as error:
                 last_error = error
             await asyncio.sleep(0.05)
         raise RuntimeError(f"chrome://dino did not become ready: {last_error}")
+
+    async def _connect_keyboard(self, page) -> None:
+        """Let the page ask for real key presses, which Chrome delivers like a person's."""
+
+        order = asyncio.Lock()
+
+        async def press(_source, names: list[str]) -> None:
+            async with order:
+                for name in names:
+                    if name == "jump":
+                        await page.keyboard.press("Space")
+                    elif name == "duck":
+                        await page.keyboard.down("ArrowDown")
+                    else:
+                        await page.keyboard.up("ArrowDown")
+
+        await page.expose_binding("flashrlKeys", press)
 
     def __len__(self) -> int:
         return len(self._pages)
@@ -172,6 +195,15 @@ class ChromeDino:
 
         by_seed = {row["seed"]: row for rows in self._run(play()) for row in rows}
         return [by_seed[seed] for seed in seeds]
+
+    def watch(self, policy: dict[str, Any], *, seconds: float = 600) -> dict[str, Any]:
+        """Play one ordinary game at normal speed, with real key presses."""
+
+        if not self.live:
+            raise RuntimeError("Open the game with ChromeDino(live=True) to watch it")
+        return self.call(
+            0, "options => flashrl.watch(options)", {"spec": policy, "seconds": seconds}
+        )
 
     def close(self) -> None:
         if self._loop.is_closed():

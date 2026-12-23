@@ -39,6 +39,17 @@ def _evaluate(args: argparse.Namespace) -> None:
     print(json.dumps(summarize(rows), indent=2))
 
 
+def _watch(args: argparse.Namespace) -> None:
+    from flashrl.envs.chrome import ChromeDino
+    from flashrl.training import load_agent
+
+    policy = load_agent(args.policy)[0].policy() if args.policy not in BASELINES else None
+    with ChromeDino(live=True, headless=False) as chrome:
+        for _ in range(args.games):
+            result = chrome.watch(policy or {"kind": args.policy}, seconds=args.minutes * 60)
+            print(json.dumps(result), flush=True)
+
+
 def _experiment(args: argparse.Namespace) -> None:
     from flashrl.experiments import load_experiment, run_experiment
 
@@ -82,6 +93,14 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--seed", type=int, default=EVALUATION_SEED)
     evaluate.add_argument("--pages", type=int, default=2)
     evaluate.set_defaults(handler=_evaluate)
+
+    watch = commands.add_parser(
+        "watch", help="watch an agent play in a normal Chrome window, at normal speed"
+    )
+    watch.add_argument("policy", help=f"a best.pt file, or one of {', '.join(BASELINES)}")
+    watch.add_argument("--games", type=int, default=1)
+    watch.add_argument("--minutes", type=float, default=10, help="stop each game after this long")
+    watch.set_defaults(handler=_watch)
 
     experiment = commands.add_parser("experiment", help="run a matrix of agents and seeds")
     experiment.add_argument("configuration", type=Path)

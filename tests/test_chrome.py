@@ -44,6 +44,16 @@ def test_rollout_is_one_unbroken_stream(chrome):
         assert np.abs(rollout.obs).max() <= 2
 
 
+def test_live_game_runs_by_itself_and_takes_real_key_presses(chrome):
+    with pytest.raises(RuntimeError, match="live=True"):
+        chrome.watch({"kind": "noop"})
+    with ChromeDino(live=True) as live:
+        idle = live.watch({"kind": "noop"}, seconds=30)
+        rule = live.watch({"kind": "rule"}, seconds=10)
+    assert idle["crashed"] and idle["cleared"] == 0
+    assert rule["cleared"] >= 1 and rule["key_presses"] >= 1
+
+
 def test_time_limit_is_reported_as_truncation(chrome):
     rollout = chrome.rollout({"kind": "noop"}, 200, seed=2, max_frames=30)[0]
     assert rollout.truncated.any()

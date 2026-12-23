@@ -1,6 +1,7 @@
 // Runs inside chrome://dino. Drives Chrome's own, unmodified game code one frame at a time:
 // a controlled clock, seeded randomness and real keyboard events replace wall time and a player.
-() => {
+// In live mode Chrome keeps its own clock, screen refresh, randomness and drawing.
+(live) => {
   if (typeof Runner === "undefined" || !Runner.getInstance().tRex) throw new Error("not ready");
   const game = Runner.getInstance();
   const FRAME_MS = 1000 / 60;
@@ -10,9 +11,11 @@
   const KEYS = { 32: ["Space", " "], 40: ["ArrowDown", "ArrowDown"] };
 
   let clock = 1000;
-  performance.now = () => clock;
-  Date.now = () => clock;
-  window.requestAnimationFrame = () => 1;
+  if (!live) {
+    performance.now = () => clock;
+    Date.now = () => clock;
+    window.requestAnimationFrame = () => 1;
+  }
 
   // mulberry32
   const generator = (seed) => {
@@ -266,7 +269,82 @@
     });
   };
 
+  // One ordinary game at normal speed. Keys are pressed from outside, through flashrlKeys.
+  const watch = ({ spec, seconds }) =>
+    new Promise((resolve) => {
+      const act = policy(spec, Math.random);
+      const delays = [];
+      let started = 0;
+      let asked = -Infinity;
+      let decided = 0;
+      let sent = 0;
+      let passed = 0;
+      let drawn = 0;
+      let last = 0;
+      let stall = 0;
+      let holding = false;
+      let ahead = [];
+      const send = (keys, now) => {
+        sent = now;
+        window.flashrlKeys(keys);
+      };
+      const onKey = (event) => {
+        if (event.isTrusted && sent) delays.push(performance.now() - sent);
+        sent = 0;
+      };
+      document.addEventListener("keydown", onKey, true);
+      const frame = () => {
+        const now = performance.now();
+        if (!started) {
+          if (game.playing && !game.crashed && !game.playingIntro) started = now;
+          else if (now - asked > 1500) {
+            asked = now;
+            window.flashrlKeys(["jump"]);
+          }
+          return requestAnimationFrame(frame);
+        }
+        drawn++;
+        if (last) stall = Math.max(stall, now - last);
+        last = now;
+        const x = game.tRex.xPos;
+        if (!game.crashed) passed += ahead.filter((o) => o.xPos + o.width <= x).length;
+        ahead = game.horizon.obstacles.filter((o) => o.xPos + o.width > x);
+        if (game.crashed || now - started >= seconds * 1000) {
+          document.removeEventListener("keydown", onKey, true);
+          if (holding) window.flashrlKeys(["stand"]);
+          // A key that has still not arrived counts too: it may be why the game ended.
+          if (sent) delays.push(now - sent);
+          delays.sort((a, b) => a - b);
+          return resolve({
+            score: score(),
+            seconds: (now - started) / 1000,
+            cleared: passed,
+            crashed: game.crashed,
+            killer: killer(),
+            frames_per_second: (1000 * drawn) / (now - started),
+            longest_stall_ms: stall,
+            key_presses: delays.length,
+            median_key_delay_ms: delays[delays.length >> 1] ?? null,
+            slowest_key_delay_ms: delays[delays.length - 1] ?? null,
+          });
+        }
+        // Three frames of a 60 Hz screen, less half a frame of tolerance.
+        if (now - decided > 2.5 * FRAME_MS) {
+          decided = now;
+          const action = act(observe());
+          if (action === 2 && !holding) send(["duck"], now);
+          else if (action === 1 && !game.tRex.jumping)
+            send(holding ? ["stand", "jump"] : ["jump"], now);
+          else if (action !== 2 && holding) window.flashrlKeys(["stand"]);
+          holding = action === 2;
+        }
+        requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    });
+
   window.flashrl = {
+    watch,
     reset,
     step: (action, frameSkip) => {
       const obs = step(action, frameSkip);
@@ -277,6 +355,6 @@
     setDrawing,
     screenshot: () => game.canvas.toDataURL("image/png"),
   };
-  setDrawing(false);
+  if (!live) setDrawing(false);
   return true;
 }
