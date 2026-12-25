@@ -116,7 +116,7 @@ simulated test, stalls of 130 ms did cause crashes and shorter ones did not.
 
 ### Pixels
 
-Three games per seed, two or three windows at once.
+Three games per seed, two or three windows at once. [All numbers](../reports/pixels/live.csv).
 
 | Seed | Lasted 10 minutes | Crashed after |
 | ---: | ---: | --- |

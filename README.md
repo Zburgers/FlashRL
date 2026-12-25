@@ -6,7 +6,28 @@
 Reinforcement learning on Chrome's own Dino game. Agents train on the real `chrome://dino`, not
 on a copy of it.
 
-## Result
+![The dino jumping cacti and birds in a Chrome window](docs/media/pixels.gif)
+
+*An agent that sees only the picture, playing live at normal speed near the end of a 10-minute game.*
+
+## Watch one play
+
+You need Python 3.10 or newer and Google Chrome. Everything runs on an ordinary CPU.
+
+```bash
+git clone https://github.com/Zburgers/FlashRL.git
+cd FlashRL
+python -m venv .venv && source .venv/bin/activate
+pip install -e .
+curl -LO https://github.com/Zburgers/FlashRL/releases/download/v3.0.0.dev0/dqn-seed29.pt
+flashrl watch dqn-seed29.pt
+```
+
+That is the sturdiest agent. For the one in the clip, get
+[`pixels-seed11.pt`](https://github.com/Zburgers/FlashRL/releases/download/v3.0.0.dev1/pixels-seed11.pt).
+All fifteen are described in the [model cards](docs/models.md).
+
+## Results
 
 Each agent was trained from five different random seeds. Every trained agent then played the same
 100 games it had never seen. A game is stopped after 10 minutes, which is a score of 11,088.
@@ -46,17 +67,12 @@ DQN and PPO never practised with late keys.
 ### Live
 
 In a normal Chrome window at normal speed, with real key presses, the pixel agents lasted 10
-minutes in 10 of 15 games. DQN lasted 10 minutes in 6 of 7. [Model cards](docs/models.md)
+minutes in [10 of 15 games](reports/pixels/live.csv). DQN lasted 10 minutes in 6 of 7.
+[Details](docs/models.md#live-at-normal-speed)
 
-## Try it
-
-You need Python 3.10 or newer and Google Chrome.
+## Train your own
 
 ```bash
-git clone https://github.com/Zburgers/FlashRL.git
-cd FlashRL
-python -m venv .venv && source .venv/bin/activate
-pip install -e .
 flashrl doctor                               # opens the real game once to check it works
 flashrl evaluate rule                        # score the hand-written rule
 flashrl train dqn --decisions 200000         # train your own agent
@@ -65,7 +81,8 @@ flashrl evaluate runs/<run>/best.pt          # score it on 20 games it has never
 flashrl watch runs/<run>/best.pt             # watch it play in a normal Chrome window
 ```
 
-Training runs on an ordinary CPU.
+`flashrl evaluate` tests pixel agents with the random late keys they trained with. Add `--late 0`
+for perfectly timed keys.
 
 ## Use the game from Python
 

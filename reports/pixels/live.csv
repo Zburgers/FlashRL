@@ -1,0 +1,16 @@
+player,game,score,seconds,lasted_10_minutes,killer,obstacles_cleared,key_presses,frames_per_second,longest_stall_ms,median_key_delay_ms,slowest_key_delay_ms
+pixels-seed11,1,11393,600.0,True,none,714,2620,60.0,110.6,4.3,52.3
+pixels-seed11,2,11088,600.0,True,none,717,2610,60.0,56.3,4.4,52
+pixels-seed11,3,11088,600.0,True,none,710,2671,60.0,44.4,3.6,64.6
+pixels-seed29,1,5514,298.6,False,cactusLarge,349,1449,60.0,31.4,3.5,67.4
+pixels-seed29,2,4083,240.8,False,cactusSmall,273,1095,60.0,70.7,3.6,48.5
+pixels-seed29,3,11089,600.0,True,none,704,2917,60.0,46.7,3.3,121.6
+pixels-seed47,1,10786,569.0,False,cactusLarge,675,2470,60.0,61.1,4.2,87.1
+pixels-seed47,2,11088,600.0,True,none,715,2682,60.0,70.4,4.2,129.1
+pixels-seed47,3,11088,600.0,True,none,706,2696,60.0,49.6,3.7,51
+pixels-seed71,1,11395,600.0,True,none,716,2729,60.0,50.2,3.5,53.5
+pixels-seed71,2,11089,600.0,True,none,705,2671,60.0,36.8,3.3,85.2
+pixels-seed71,3,11089,600.0,True,none,717,2709,60.0,39,2.7,56.9
+pixels-seed89,1,11394,600.0,True,none,712,2824,60.0,56.6,4.4,68.9
+pixels-seed89,2,7786,430.7,False,cactusSmall,500,1975,60.0,63.2,4.3,43
+pixels-seed89,3,9266,506.6,False,cactusLarge,597,2319,60.0,65.3,4.3,78.4
