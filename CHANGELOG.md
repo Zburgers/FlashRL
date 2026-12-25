@@ -2,7 +2,36 @@
 
 All notable changes are documented here.
 
-## Unreleased
+## 3.0.0 - 2026-12-25
+
+[The first full release of version 3](https://github.com/Zburgers/FlashRL/releases/tag/v3.0.0),
+with all fifteen agents. They play exactly as they did in the pre-releases. V2 checkpoints do not
+load.
+
+### Added
+
+- a clip and a way to watch a trained agent at the top of the README;
+- [one row per live game](reports/pixels/live.csv) of the pixel agents;
+- `flashrl evaluate --help` says that pixel agents are tested with late keys by default.
+
+## 3.0.0.dev1 - 2026-12-25
+
+[Pre-release](https://github.com/Zburgers/FlashRL/releases/tag/v3.0.0.dev1) with the five pixel
+agents.
+
+### Added
+
+- an agent that sees only pixels: `flashrl train pixels`;
+- key presses that arrive late, in training and with `flashrl evaluate --late`.
+
+### Fixed
+
+- `flashrl watch --games` carried on with the same game when the last one had not ended in a crash.
+
+## 3.0.0.dev0 - 2026-12-24
+
+[Pre-release](https://github.com/Zburgers/FlashRL/releases/tag/v3.0.0.dev0) with the ten DQN and
+PPO agents.
 
 ### Added
 
@@ -10,13 +39,7 @@ All notable changes are documented here.
 - PPO, and DQN rewritten to learn from batches played inside the page;
 - a Stable-Baselines3 cross-check;
 - `flashrl watch`: an agent plays in a normal Chrome window at normal speed;
-- an agent that sees only pixels: `flashrl train pixels`;
-- key presses that arrive late, in training and with `flashrl evaluate --late`;
 - [model cards](docs/models.md).
-
-### Fixed
-
-- `flashrl watch --games` carried on with the same game when the last one had not ended in a crash.
 
 ### Removed
 

@@ -94,7 +94,11 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--seed", type=int, default=EVALUATION_SEED)
     evaluate.add_argument("--pages", type=int, default=2)
     evaluate.add_argument(
-        "--late", type=int, choices=range(3), help="make every key press this many frames late"
+        "--late",
+        type=int,
+        choices=range(3),
+        help="make every key press this many frames late; by default pixel agents get the random "
+        "delays they trained with, and everyone else is on time",
     )
     evaluate.set_defaults(handler=_evaluate)
 
