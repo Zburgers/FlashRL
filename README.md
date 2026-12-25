@@ -24,11 +24,29 @@ Each agent was trained from five different random seeds. Every trained agent the
 DQN trained for 1 million decisions per seed and PPO for 3 million. Each of the five DQN agents was
 also given one new game with a one-hour limit, and all five survived it.
 
-These agents read the game's state (distances, heights, speed), not its pixels, and the game ran on
-a controlled clock rather than in real time. At normal speed in a visible window, with real key
-presses, four of the five DQN agents lasted 10 minutes; the fifth crashed after a minute, then
-lasted 10 minutes in both of two retries. [Model cards](docs/models.md) · [Full report](reports/chrome_v3.md) ·
+These agents read the game's state (distances, heights, speed), and the game ran on a controlled
+clock with perfectly timed key presses. [Full report](reports/chrome_v3.md) ·
 [one row per run](reports/chrome_v3_runs.csv)
+
+### Pixels only, and late keys
+
+A third agent sees only the game's picture, shrunk to 80 x 25 grey pixels. It trained with key
+presses arriving up to 2 frames (33 ms) late. The table shows how many of the same games lasted 10
+minutes when keys are late, with five seeds per agent.
+
+| Player | On time | 0 to 2 frames late, at random | Always 2 frames late |
+| --- | ---: | ---: | ---: |
+| **Pixels only** | 381 of 500 | 344 of 500 | **327 of 500** |
+| DQN | **500 of 500** | **359 of 500** | 298 of 500 |
+| PPO | 460 of 500 | 190 of 500 | 118 of 500 |
+| Hand-written rule | 34 of 100 | 15 of 100 | 3 of 100 |
+
+DQN and PPO never practised with late keys.
+
+### Live
+
+In a normal Chrome window at normal speed, with real key presses, the pixel agents lasted 10
+minutes in 10 of 15 games. DQN lasted 10 minutes in 6 of 7. [Model cards](docs/models.md)
 
 ## Try it
 
@@ -42,6 +60,7 @@ pip install -e .
 flashrl doctor                               # opens the real game once to check it works
 flashrl evaluate rule                        # score the hand-written rule
 flashrl train dqn --decisions 200000         # train your own agent
+flashrl train pixels                         # train one that sees only the picture
 flashrl evaluate runs/<run>/best.pt          # score it on 20 games it has never seen
 flashrl watch runs/<run>/best.pt             # watch it play in a normal Chrome window
 ```
@@ -67,6 +86,9 @@ thousands of decisions there before returning.
 ```bash
 flashrl experiment experiments/chrome_v3.json --workers 3
 flashrl analyze runs/chrome-v3 --out reports/chrome_v3.md --publish-data reports
+
+flashrl experiment experiments/pixels.json --workers 3
+flashrl analyze runs/pixels --out reports/pixels/pixels.md --publish-data reports/pixels
 ```
 
 ## Read more
@@ -75,5 +97,3 @@ flashrl analyze runs/chrome-v3 --out reports/chrome_v3.md --publish-data reports
 - [Experiments](experiments/README.md)
 - [Why the V2 simulator was removed](docs/history/v2.md)
 - [Contributing](CONTRIBUTING.md)
-
-Next step: an agent that sees only pixels.

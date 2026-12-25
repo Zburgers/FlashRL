@@ -1,0 +1,49 @@
+player,keys,games,lasted_10_minutes,mean_score
+pixels-seed11,on time,100,96,10728.89
+pixels-seed11,0 to 2 frames late at random,100,67,9651.97
+pixels-seed11,always 2 frames late,100,93,10340.11
+pixels-seed29,on time,100,67,9406.16
+pixels-seed29,0 to 2 frames late at random,100,76,9740.95
+pixels-seed29,always 2 frames late,100,16,6085.73
+pixels-seed47,on time,100,88,10087.17
+pixels-seed47,0 to 2 frames late at random,100,86,10156.4
+pixels-seed47,always 2 frames late,100,90,10685.83
+pixels-seed71,on time,100,66,8761.01
+pixels-seed71,0 to 2 frames late at random,100,51,8356.43
+pixels-seed71,always 2 frames late,100,65,9076.11
+pixels-seed89,on time,100,64,9218.55
+pixels-seed89,0 to 2 frames late at random,100,64,8962.27
+pixels-seed89,always 2 frames late,100,63,8185.29
+dqn-seed11,on time,100,100,11088.0
+dqn-seed11,0 to 2 frames late at random,100,71,7922.63
+dqn-seed11,always 2 frames late,100,3,448.72
+dqn-seed29,on time,100,100,11088.0
+dqn-seed29,0 to 2 frames late at random,100,97,10770.35
+dqn-seed29,always 2 frames late,100,100,11088.0
+dqn-seed47,on time,100,100,11088.0
+dqn-seed47,0 to 2 frames late at random,100,69,9394.41
+dqn-seed47,always 2 frames late,100,100,11088.0
+dqn-seed71,on time,100,100,11088.0
+dqn-seed71,0 to 2 frames late at random,100,89,9968.28
+dqn-seed71,always 2 frames late,100,64,7402.88
+dqn-seed89,on time,100,100,11088.0
+dqn-seed89,0 to 2 frames late at random,100,33,5696.1
+dqn-seed89,always 2 frames late,100,31,3988.35
+ppo-seed11,on time,100,97,10777.43
+ppo-seed11,0 to 2 frames late at random,100,41,4995.58
+ppo-seed11,always 2 frames late,100,14,1839.67
+ppo-seed29,on time,100,98,10879.49
+ppo-seed29,0 to 2 frames late at random,100,35,4435.09
+ppo-seed29,always 2 frames late,100,10,1580.1
+ppo-seed47,on time,100,86,10383.01
+ppo-seed47,0 to 2 frames late at random,100,24,5081.79
+ppo-seed47,always 2 frames late,100,7,2053.86
+ppo-seed71,on time,100,87,10563.8
+ppo-seed71,0 to 2 frames late at random,100,35,6915.86
+ppo-seed71,always 2 frames late,100,31,4499.19
+ppo-seed89,on time,100,92,10800.77
+ppo-seed89,0 to 2 frames late at random,100,55,8359.17
+ppo-seed89,always 2 frames late,100,56,6425.44
+rule,on time,100,34,7582.72
+rule,0 to 2 frames late at random,100,15,5505.71
+rule,always 2 frames late,100,3,3923.41

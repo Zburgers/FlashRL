@@ -31,6 +31,11 @@ class DQNConfig:
     warmup_decisions: int = 5_000
     train_every: int = 8
     target_update_decisions: int = 8_000
+    # Above 0, the target network is a running average of the learning one instead of a copy made
+    # every target_update_decisions, and the steadier average is what plays and is saved.
+    averaging: float = 0.0
+    # The learning rate falls in a straight line to this share of its first value.
+    final_learning_rate: float = 1.0
     epsilon_start: float = 1.0
     epsilon_end: float = 0.02
     epsilon_decay_decisions: int = 100_000
@@ -56,10 +61,17 @@ def td_target(
 class DQN:
     def __init__(self, config: DQNConfig) -> None:
         self.config = config
-        self.online = StateDQN(OBS_SIZE, len(ACTION_NAMES), dueling=config.dueling)
-        self.target = StateDQN(OBS_SIZE, len(ACTION_NAMES), dueling=config.dueling)
+        self.online = self.build_network()
+        self.target = self.build_network()
         self.target.load_state_dict(self.online.state_dict())
         self.optimizer = torch.optim.Adam(self.online.parameters(), lr=config.learning_rate)
+
+    def build_network(self) -> nn.Module:
+        return StateDQN(OBS_SIZE, len(ACTION_NAMES), dueling=self.config.dueling)
+
+    @property
+    def player(self) -> nn.Module:
+        return self.target if self.config.averaging else self.online
 
     @property
     def algorithm_id(self) -> str:
@@ -67,15 +79,18 @@ class DQN:
         return algorithm_id(cfg.double_dqn, cfg.dueling, cfg.prioritized_replay, cfg.n_step)
 
     def policy(self, mode: str = "greedy", epsilon: float = 0.0) -> dict[str, Any]:
-        head = self.online.head
+        network = self.player
+        head = network.head
         # The state value shifts every action equally, so choosing needs only the advantages.
-        last = list(head.advantage) if isinstance(head, DuelingHead) else [head]
+        if isinstance(head, DuelingHead):
+            head = head.advantage
+        last = list(head) if isinstance(head, nn.Sequential) else [head]
         return page_policy(
-            [*self.online.body, *last], mode, epsilon, self.config.explore_run_probability
+            [*network.body, *last], mode, epsilon, self.config.explore_run_probability
         )
 
     def state_dict(self) -> dict[str, Any]:
-        return self.online.state_dict()
+        return self.player.state_dict()
 
     def load_state_dict(self, state: dict[str, Any]) -> None:
         self.online.load_state_dict(state)
@@ -90,9 +105,7 @@ class DQN:
         """Yield (decisions so far, newest experience, loss) after every round of updates."""
 
         cfg = self.config
-        kind = PrioritizedReplayBuffer if cfg.prioritized_replay else ReplayBuffer
-        replay = kind(cfg.replay_size, seed=seed)
-        waiting = [NStepBuffer(cfg.n_step, cfg.gamma) for _ in range(len(chrome))]
+        replay = self.make_replay(len(chrome), seed)
         decisions = 0
         next_target_update = cfg.target_update_decisions
         while decisions < cfg.total_decisions:
@@ -103,17 +116,29 @@ class DQN:
                 reward={"alive": 0.02, "crash": -1.0, "jump": -cfg.jump_cost},
                 start={"probability": cfg.random_speed_probability, "skipIntro": True},
             )
-            for buffer, rollout in zip(waiting, rollouts, strict=True):
-                self._remember(replay, buffer, rollout)
+            self.store(replay, rollouts)
             collected = cfg.steps_per_page * len(rollouts)
             decisions += collected
+            done = min(1.0, decisions / cfg.total_decisions)
+            for group in self.optimizer.param_groups:
+                group["lr"] = cfg.learning_rate * (1 - done * (1 - cfg.final_learning_rate))
             losses = []
             if len(replay) >= max(cfg.warmup_decisions, cfg.batch_size):
                 losses = [self._learn(replay) for _ in range(collected // cfg.train_every)]
-            if decisions >= next_target_update:
+            if not cfg.averaging and decisions >= next_target_update:
                 self.target.load_state_dict(self.online.state_dict())
                 next_target_update += cfg.target_update_decisions
             yield decisions, rollouts, float(np.mean(losses)) if losses else float("nan")
+
+    def make_replay(self, pages: int, seed: int) -> Any:
+        cfg = self.config
+        self.waiting = [NStepBuffer(cfg.n_step, cfg.gamma) for _ in range(pages)]
+        kind = PrioritizedReplayBuffer if cfg.prioritized_replay else ReplayBuffer
+        return kind(cfg.replay_size, seed=seed)
+
+    def store(self, replay: Any, rollouts: list[Rollout]) -> None:
+        for buffer, rollout in zip(self.waiting, rollouts, strict=True):
+            self._remember(replay, buffer, rollout)
 
     def _remember(self, replay: ReplayBuffer, buffer: NStepBuffer, rollout: Rollout) -> None:
         for t in range(len(rollout.action)):
@@ -143,6 +168,23 @@ class DQN:
         reward = torch.tensor([t.reward for t in batch], dtype=torch.float32)
         discount = torch.tensor([t.discount for t in batch], dtype=torch.float32)
         terminated = torch.tensor([t.terminated for t in batch])
+        weights = torch.from_numpy(np.asarray(weights))
+        loss, error = self._update(obs, action, reward, next_obs, discount, terminated, weights)
+        replay.update_priorities(indices, error.numpy())
+        return loss
+
+    def _update(
+        self,
+        obs: torch.Tensor,
+        action: torch.Tensor,
+        reward: torch.Tensor,
+        next_obs: torch.Tensor,
+        discount: torch.Tensor,
+        terminated: torch.Tensor,
+        weights: torch.Tensor,
+    ) -> tuple[float, torch.Tensor]:
+        """One gradient step. Returns the loss and every sample's absolute error."""
+
         q = self.online(obs).gather(1, action[:, None]).squeeze(1)
         with torch.no_grad():
             future = self.target(next_obs)
@@ -153,10 +195,13 @@ class DQN:
                 next_q = future.max(1).values
             target = td_target(reward, discount, next_q, terminated)
         error = F.smooth_l1_loss(q, target, reduction="none")
-        loss = (error * torch.from_numpy(np.asarray(weights))).mean()
+        loss = (error * weights).mean()
         self.optimizer.zero_grad()
         loss.backward()
         nn.utils.clip_grad_norm_(self.online.parameters(), 10.0)
         self.optimizer.step()
-        replay.update_priorities(indices, (target - q).detach().abs().numpy())
-        return loss.item()
+        if self.config.averaging:
+            with torch.no_grad():
+                for slow, fast in zip(self.target.parameters(), self.online.parameters()):
+                    slow.lerp_(fast, self.config.averaging)
+        return loss.item(), (target - q).detach().abs()
