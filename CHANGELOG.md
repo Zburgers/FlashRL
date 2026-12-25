@@ -2,7 +2,11 @@
 
 All notable changes are documented here.
 
-## Unreleased
+## 3.0.0 - 2026-12-25
+
+[The first full release of version 3](https://github.com/Zburgers/FlashRL/releases/tag/v3.0.0),
+with all fifteen agents. They play exactly as they did in the pre-releases. V2 checkpoints do not
+load.
 
 ### Added
 

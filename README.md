@@ -19,12 +19,12 @@ git clone https://github.com/Zburgers/FlashRL.git
 cd FlashRL
 python -m venv .venv && source .venv/bin/activate
 pip install -e .
-curl -LO https://github.com/Zburgers/FlashRL/releases/download/v3.0.0.dev0/dqn-seed29.pt
+curl -LO https://github.com/Zburgers/FlashRL/releases/download/v3.0.0/dqn-seed29.pt
 flashrl watch dqn-seed29.pt
 ```
 
 That is the sturdiest agent. For the one in the clip, get
-[`pixels-seed11.pt`](https://github.com/Zburgers/FlashRL/releases/download/v3.0.0.dev1/pixels-seed11.pt).
+[`pixels-seed11.pt`](https://github.com/Zburgers/FlashRL/releases/download/v3.0.0/pixels-seed11.pt).
 All fifteen are described in the [model cards](docs/models.md).
 
 ## Results
