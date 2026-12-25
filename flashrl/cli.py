@@ -29,10 +29,11 @@ def _evaluate(args: argparse.Namespace) -> None:
     from flashrl.training import load_agent
 
     policy = load_agent(args.policy)[0].policy() if args.policy not in BASELINES else None
+    late = {} if args.late is None else {"late": [args.late, args.late]}
     with ChromeDino(args.pages) as chrome:
         rows = play(
             chrome,
-            policy or {"kind": args.policy},
+            (policy or {"kind": args.policy}) | late,
             range(args.seed, args.seed + args.games),
             {"policy": args.policy},
         )
@@ -80,7 +81,7 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
 
     train = commands.add_parser("train", help="train one agent on real chrome://dino")
-    train.add_argument("algorithm", choices=["ppo", "dqn"])
+    train.add_argument("algorithm", choices=["ppo", "dqn", "pixels"])
     train.add_argument("--decisions", type=int, help="how many decisions to train for")
     train.add_argument("--seed", type=int, default=0)
     train.add_argument("--options", default="{}", help='agent settings as JSON: {"gamma": 0.98}')
@@ -92,6 +93,9 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--games", type=int, default=20)
     evaluate.add_argument("--seed", type=int, default=EVALUATION_SEED)
     evaluate.add_argument("--pages", type=int, default=2)
+    evaluate.add_argument(
+        "--late", type=int, choices=range(3), help="make every key press this many frames late"
+    )
     evaluate.set_defaults(handler=_evaluate)
 
     watch = commands.add_parser(

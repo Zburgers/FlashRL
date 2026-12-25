@@ -1,0 +1,8 @@
+{
+  "name": "pixels",
+  "seeds": [11, 29, 47, 71, 89],
+  "evaluation_games": 100,
+  "selection_every": 100000,
+  "selection_games": 20,
+  "variants": [{"name": "pixels", "algorithm": "pixels", "agent": {"total_decisions": 1000000}}]
+}

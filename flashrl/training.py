@@ -17,13 +17,14 @@ import numpy as np
 import torch
 
 from flashrl.agents.dqn.agent import DQN, DQNConfig
+from flashrl.agents.dqn.pixels import PixelAgent, PixelDQNConfig
 from flashrl.agents.ppo import PPO, PPOConfig
 from flashrl.artifacts import RunManifest, atomic_write_json, sha256_file
 from flashrl.checkpoints import load_checkpoint, save_checkpoint
 from flashrl.envs.chrome import ChromeDino
 from flashrl.identity import hyperparameter_hash
 
-AGENTS = {"ppo": (PPO, PPOConfig), "dqn": (DQN, DQNConfig)}
+AGENTS = {"ppo": (PPO, PPOConfig), "dqn": (DQN, DQNConfig), "pixels": (PixelAgent, PixelDQNConfig)}
 METRICS = ("decisions", "games", "train_score", "selection_score", "loss", "wall_clock_s")
 SELECTION_SEED = 50_000
 

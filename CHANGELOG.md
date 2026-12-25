@@ -10,7 +10,13 @@ All notable changes are documented here.
 - PPO, and DQN rewritten to learn from batches played inside the page;
 - a Stable-Baselines3 cross-check;
 - `flashrl watch`: an agent plays in a normal Chrome window at normal speed;
+- an agent that sees only pixels: `flashrl train pixels`;
+- key presses that arrive late, in training and with `flashrl evaluate --late`;
 - [model cards](docs/models.md).
+
+### Fixed
+
+- `flashrl watch --games` carried on with the same game when the last one had not ended in a crash.
 
 ### Removed
 

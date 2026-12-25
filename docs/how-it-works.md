@@ -10,7 +10,7 @@ decides physics, obstacles, collisions and score. The bridge changes only what s
 | The computer's clock | A controlled clock |
 | Random obstacles | The same obstacles for the same seed |
 | A person presses keys | The bridge sends the same Space and Down key events |
-| Every frame is drawn | Drawing is off, because these agents do not look at pixels |
+| Every frame is drawn | Only the frames a pixel agent looks at are drawn |
 
 Chrome's own restart leaves clouds, obstacle history and timers behind. The bridge clears them,
 otherwise the same seed would not give the same game.
@@ -19,10 +19,28 @@ otherwise the same seed would not give the same game.
 
 It decides once every three frames (20 times a second): run, jump, or duck.
 
-It sees 13 numbers: its height, vertical speed, whether it is jumping or ducking, the game speed,
+The PPO and DQN agents see 13 numbers: height, vertical speed, whether it is jumping or ducking, the game speed,
 and the distance, width, height and vertical position of the next two obstacles.
 
 It earns 0.02 per decision survived and loses 1 for a crash. Each jump costs 0.02 while training.
+
+## The pixel agent
+
+It gets no numbers from the game, only the picture on the game's canvas:
+
+- from just behind the dino to 400 pixels on, without the score;
+- in grey, shrunk to 80 x 25;
+- the newest view and the two before it, so that it can tell how things move.
+
+It is the same DQN with two small convolution layers in front. Two additions made it steady. What
+plays is a running average of the network, because the newest version swings wildly from one
+checkpoint to the next. And the learning rate falls to a tenth during training.
+
+It also trains with late keys: every key press arrives 0 to 2 frames after the decision, at random.
+
+The dino stands about 24 pixels from the edge in a live game but 50 in training, because Chrome's
+intro leaves it wherever it got to. The picture therefore starts from the dino. With a fixed
+picture the agent played well in training and crashed at the first cactus live.
 
 ## Playing happens inside the page
 

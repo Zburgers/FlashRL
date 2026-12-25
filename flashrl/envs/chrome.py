@@ -20,6 +20,8 @@ from flashrl.schemas import ACTION_NAMES, OBSERVATION_NAMES
 
 URL = "chrome://dino/"
 OBS_SIZE = len(OBSERVATION_NAMES)
+# Rows and columns of what a pixel agent sees. bridge.js makes the picture.
+VIEW_SHAPE = (25, 80)
 FRAME_SKIP = 3
 FRAMES_PER_SECOND = 60
 TEN_MINUTES = 10 * 60 * FRAMES_PER_SECOND
@@ -39,10 +41,13 @@ class Rollout(NamedTuple):
     score: np.ndarray
     frames: np.ndarray
     cleared: np.ndarray
+    # What the agent saw before each decision, for pixel agents only.
+    views: np.ndarray | None = None
 
 
-def decode_rollout(text: str) -> Rollout:
-    table = np.frombuffer(base64.b64decode(text), dtype=np.float32).reshape(-1, 2 * OBS_SIZE + 7)
+def decode_rollout(answer: list[str]) -> Rollout:
+    numbers, pixels = (base64.b64decode(text) for text in answer)
+    table = np.frombuffer(numbers, dtype=np.float32).reshape(-1, 2 * OBS_SIZE + 7)
     rest = table[:, 2 * OBS_SIZE :]
     return Rollout(
         obs=table[:, :OBS_SIZE],
@@ -54,6 +59,7 @@ def decode_rollout(text: str) -> Rollout:
         score=rest[:, 4],
         frames=rest[:, 5],
         cleared=rest[:, 6],
+        views=np.frombuffer(pixels, dtype=np.uint8).reshape(-1, *VIEW_SHAPE) if pixels else None,
     )
 
 
@@ -165,7 +171,7 @@ class ChromeDino:
                 )
             )
 
-        return [decode_rollout(text) for text in self._run(collect())]
+        return [decode_rollout(answer) for answer in self._run(collect())]
 
     def evaluate(
         self,

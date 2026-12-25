@@ -4,10 +4,11 @@ import torch
 from torch import nn
 
 from flashrl.agents.dqn.agent import DQN, DQNConfig, td_target
+from flashrl.agents.dqn.pixels import PixelAgent, PixelDQNConfig, ViewReplay
 from flashrl.agents.dqn.replay import NStepBuffer, ReplayBuffer
 from flashrl.agents.policy import page_policy
 from flashrl.agents.ppo import PPO, PPOConfig, advantages
-from flashrl.envs.chrome import OBS_SIZE, Rollout
+from flashrl.envs.chrome import OBS_SIZE, VIEW_SHAPE, Rollout
 
 
 def fake_rollout(steps, *, terminated=(), truncated=(), seed=0):
@@ -51,6 +52,64 @@ def test_dqn_stores_every_decision_once_even_across_rollout_borders():
     agent._remember(replay, buffer, fake_rollout(10, terminated=[4]))
     agent._remember(replay, buffer, fake_rollout(10, terminated=[9], seed=1))
     assert len(replay) == 20
+
+
+def test_view_replay_rebuilds_stacks_and_returns_across_borders_and_wrapping():
+    replay = ViewReplay(2, 60, views=3, n_step=3, gamma=0.5, seed=0)
+    pages = [[], []]
+    for part in range(5):
+        rollouts = []
+        for page in range(2):
+            ends = {"terminated": [4], "truncated": [8]} if part % 2 else {"terminated": [9]}
+            rng = np.random.default_rng(100 + part * 2 + page)
+            rollout = fake_rollout(10, seed=part * 2 + page, **ends)._replace(
+                views=rng.integers(1, 256, (10, *VIEW_SHAPE), dtype=np.uint8),
+                reward=rng.random(10, dtype=np.float32),
+            )
+            rollouts.append(rollout)
+            pages[page] += zip(
+                rollout.views, rollout.reward, rollout.terminated, rollout.truncated, rollout.action
+            )
+        replay.append(rollouts)
+
+    def stack(page, t):
+        views = [pages[page][t][0]]
+        while len(views) < 3:
+            t -= 1
+            if pages[page][t][2] or pages[page][t][3]:  # the game before this one ended here
+                break
+            views.append(pages[page][t][0])
+        return np.stack(views + [np.zeros(VIEW_SHAPE, np.uint8)] * (3 - len(views)))
+
+    # Only the newest 30 decisions per page fit, so the storage has wrapped around.
+    where = {pages[p][t][0].tobytes(): (p, t) for p in range(2) for t in range(20, 50)}
+    obs, action, reward, next_obs, terminated = replay.sample(500)
+    assert 300 < len(obs) < 500
+    for k in range(len(obs)):
+        page, t = where[obs[k, 0].tobytes()]
+        assert np.array_equal(obs[k], stack(page, t))
+        assert action[k] == pages[page][t][4]
+        expected = 0.0
+        for ahead in range(3):
+            _, value, crashed, limit, _ = pages[page][t + ahead]
+            assert not limit
+            expected += 0.5**ahead * value
+            if crashed:
+                break
+        assert reward[k] == pytest.approx(expected)
+        assert terminated[k] == crashed
+        if not crashed:
+            assert np.array_equal(next_obs[k], stack(page, t + 3))
+
+
+def test_pixel_learning_changes_the_network():
+    agent = PixelAgent(PixelDQNConfig(batch_size=8))
+    replay = agent.make_replay(1, seed=0)
+    rollout = fake_rollout(40, terminated=[20])
+    agent.store(replay, [rollout._replace(views=np.ones((40, *VIEW_SHAPE), dtype=np.uint8))])
+    before = [p.detach().clone() for p in agent.online.parameters()]
+    assert np.isfinite(agent._learn(replay))
+    assert any(not torch.equal(a, b) for a, b in zip(before, agent.online.parameters()))
 
 
 @pytest.mark.parametrize("prioritized", [False, True])

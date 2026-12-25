@@ -46,6 +46,39 @@
     canvas.drawImage = on ? drawImage : () => {};
   };
 
+  // What a pixel agent sees: the game's own canvas from just behind the dino to 400 pixels on,
+  // without the score, shrunk to one number per 5 x 5 block (0 is empty, 255 is darkest).
+  // The dino stands still, but where depends on how long Chrome's intro took: 50 pixels from the
+  // edge in training and about 24 in a live game. The view starts from it, so both look the same.
+  const VIEW = { behind: 10, top: 25, columns: 80, rows: 25, block: 5 };
+  const PIXELS = VIEW.columns * VIEW.rows;
+  let seen = [];
+  let seeing = false;
+  const look = () => {
+    const view = new Uint8Array(PIXELS);
+    seen.unshift(view);
+    if (seen.length > 8) seen.pop();
+    if (!live && !frames) return; // nothing has been drawn yet
+    const scale = game.canvas.width / game.dimensions.width;
+    const block = Math.round(VIEW.block * scale);
+    const width = VIEW.columns * block;
+    const { data } = game.canvas
+      .getContext("2d")
+      .getImageData((game.tRex.xPos - VIEW.behind) * scale, VIEW.top * scale, width, VIEW.rows * block);
+    const sums = new Uint32Array(PIXELS);
+    const colours = new Uint32Array(data.buffer);
+    for (let y = 0, i = 0; y < VIEW.rows * block; y++) {
+      const row = Math.floor(y / block) * VIEW.columns;
+      for (let x = 0; x < width; x++, i++) {
+        const colour = colours[i]; // alpha in the top byte, then blue; the game is all grey
+        if (colour) sums[row + Math.floor(x / block)] += (colour >>> 24) * (255 - ((colour >> 16) & 255));
+      }
+    }
+    // The darkest sprites have a brightness of 83.
+    const full = block * block * 255 * (255 - 83);
+    for (let i = 0; i < PIXELS; i++) view[i] = Math.min(255, Math.round((255 * sums[i]) / full));
+  };
+
   let ducking = false;
   let frames = 0;
   let cleared = 0;
@@ -114,11 +147,12 @@
     Math.random = generator(seed);
     frames = 0;
     cleared = 0;
+    seen = [];
     return observe();
   };
 
   // 0 = run, 1 = jump, 2 = duck (held for as long as it keeps being chosen)
-  const step = (action, frameSkip) => {
+  const press = (action) => {
     if (action === 1) {
       releaseDuck();
       if (!game.tRex.jumping) {
@@ -129,7 +163,13 @@
       if (!ducking) key("keydown", 40);
       ducking = true;
     } else releaseDuck();
+  };
+
+  // The key arrives ``late`` frames after the decision. Until then the previous one stays held.
+  const step = (action, frameSkip, late = 0) => {
     for (let i = 0; i < frameSkip && !game.crashed; i++) {
+      if (i === late) press(action);
+      if (seeing) setDrawing(i === frameSkip - 1);
       const ahead = game.horizon.obstacles.filter((o) => o.xPos + o.width > game.tRex.xPos);
       tick();
       if (!game.crashed)
@@ -171,6 +211,7 @@
 
   // spec: {kind: "noop"|"random"|"rule"} or
   //       {kind: "net", sizes, weights, activation, mode: "greedy"|"sample"|"epsilon", epsilon, exploreRun}
+  // A pixel network adds {convs: [{inputs, outputs, size, stride}], late: [least, most]}.
   const policy = (spec, random) => {
     if (spec.kind === "noop") return () => 0;
     if (spec.kind === "random") return () => Math.floor(random() * 3);
@@ -179,22 +220,63 @@
     const explore = () => (random() < exploreRun ? 0 : random() < 0.5 ? 1 : 2);
     const flat = floats(spec.weights);
     const activate = spec.activation === "tanh" ? Math.tanh : (v) => (v > 0 ? v : 0);
+    // Weights are regrouped by input, because most inputs are zero and can then be skipped.
+    const layers = [];
+    let at = 0;
+    const read = (inputs, outputs) => {
+      const weights = new Float32Array(inputs * outputs);
+      for (let o = 0; o < outputs; o++)
+        for (let i = 0; i < inputs; i++) weights[i * outputs + o] = flat[at + o * inputs + i];
+      at += inputs * outputs;
+      const bias = flat.subarray(at, at + outputs);
+      at += outputs;
+      return { inputs, outputs, weights, bias };
+    };
+    const convs = (spec.convs || []).map((c) => ({
+      ...c,
+      ...read(c.inputs * c.size * c.size, c.outputs),
+      channels: c.inputs,
+    }));
+    for (let l = 0; l + 1 < sizes.length; l++) layers.push(read(sizes[l], sizes[l + 1]));
+
+    const convolve = (x, rows, columns, layer) => {
+      const { channels, outputs, size, stride, weights, bias } = layer;
+      const [high, wide] = [rows, columns].map((n) => Math.floor((n - size) / stride) + 1);
+      const y = new Float32Array(outputs * high * wide);
+      const sum = new Float64Array(outputs);
+      for (let r = 0; r < high; r++)
+        for (let c = 0; c < wide; c++) {
+          sum.set(bias);
+          for (let i = 0, p = 0; i < channels; i++)
+            for (let a = 0; a < size; a++) {
+              const row = (i * rows + r * stride + a) * columns + c * stride;
+              for (let b = 0; b < size; b++, p += outputs) {
+                const value = x[row + b];
+                if (value) for (let o = 0; o < outputs; o++) sum[o] += weights[p + o] * value;
+              }
+            }
+          for (let o = 0; o < outputs; o++) y[(o * high + r) * wide + c] = activate(sum[o]);
+        }
+      return [y, high, wide];
+    };
     const forward = (input) => {
       let x = input;
-      let at = 0;
-      for (let l = 0; l + 1 < sizes.length; l++) {
-        const [n, m] = [sizes[l], sizes[l + 1]];
-        const bias = at + n * m;
-        const y = new Float64Array(m);
-        for (let j = 0; j < m; j++) {
-          let sum = flat[bias + j];
-          const row = at + j * n;
-          for (let i = 0; i < n; i++) sum += flat[row + i] * x[i];
-          y[j] = l + 2 < sizes.length ? activate(sum) : sum;
-        }
-        at = bias + m;
-        x = y;
+      if (spec.convs) {
+        const views = convs[0].channels;
+        x = new Float32Array(views * PIXELS);
+        for (let v = 0; v < views && v < seen.length; v++)
+          for (let i = 0; i < PIXELS; i++) x[v * PIXELS + i] = seen[v][i] / 255;
+        let { rows, columns } = VIEW;
+        for (const layer of convs) [x, rows, columns] = convolve(x, rows, columns, layer);
       }
+      layers.forEach(({ inputs, outputs, weights, bias }, l) => {
+        const y = Float64Array.from(bias);
+        for (let i = 0; i < inputs; i++) {
+          const value = x[i];
+          if (value) for (let j = 0, p = i * outputs; j < outputs; j++) y[j] += weights[p + j] * value;
+        }
+        x = l + 1 < layers.length ? y.map(activate) : y;
+      });
       return x;
     };
     const greedy = (x) => x.indexOf(Math.max(...x));
@@ -211,6 +293,15 @@
     };
   };
 
+  const lateness = ({ late }, random) =>
+    late ? () => late[0] + Math.floor(random() * (late[1] - late[0] + 1)) : () => 0;
+
+  // Pixel agents need the picture drawn, but only on the frame they look at.
+  const openEyes = (spec) => {
+    seeing = !!spec.convs;
+    if (!live) setDrawing(false);
+  };
+
   // One continuing stream of training experience. Rows are
   // [obs, next_obs, action, reward, terminated, truncated, score, frames, cleared].
   let stream = null;
@@ -225,14 +316,21 @@
       options.skipIntro = start.skipIntro;
       stream.obs = reset(stream.episode++, options);
     };
+    openEyes(spec);
     if (!stream.obs) begin();
     const act = policy(spec, stream.random);
+    const late = lateness(spec, stream.random);
     const out = new Float32Array(steps * ROW);
+    const views = new Uint8Array(seeing ? steps * PIXELS : 0);
     for (let t = 0; t < steps; t++) {
       const obs = stream.obs;
+      if (seeing) {
+        look();
+        views.set(seen[0], t * PIXELS);
+      }
       const action = act(obs);
       const jumped = action === 1 && obs[2] === 0;
-      const next = step(action, frameSkip);
+      const next = step(action, frameSkip, late());
       const terminated = game.crashed;
       const truncated = !terminated && frames >= maxFrames;
       const value = (terminated ? reward.crash : reward.alive) + (jumped ? reward.jump : 0);
@@ -242,18 +340,22 @@
       if (terminated || truncated) begin();
       else stream.obs = next;
     }
-    return encode(out);
+    return [encode(out), encode(views)];
   };
 
   // Whole evaluation episodes from the game's normal start.
   const evaluate = ({ spec, seeds, frameSkip, maxFrames }) => {
     stream = stream && { ...stream, obs: null };
+    openEyes(spec);
     return seeds.map((seed) => {
-      const act = policy(spec, generator(seed ^ 0x5bd1e995));
+      const random = generator(seed ^ 0x5bd1e995);
+      const act = policy(spec, random);
+      const late = lateness(spec, random);
       let obs = reset(seed);
       let trace = 0;
       while (!game.crashed && frames < maxFrames) {
-        obs = step(act(obs), frameSkip);
+        if (seeing) look();
+        obs = step(act(obs), frameSkip, late());
         trace = (Math.imul(trace, 31) + Math.round(obs[5] * 1e6) + Math.round(obs[8] * 1e3)) | 0;
       }
       return {
@@ -272,6 +374,10 @@
   // One ordinary game at normal speed. Keys are pressed from outside, through flashrlKeys.
   const watch = ({ spec, seconds }) =>
     new Promise((resolve) => {
+      // A game that was stopped by the time limit is still running, so end it first.
+      if (game.playing && !game.crashed) game.gameOver();
+      openEyes(spec);
+      seen = [];
       const act = policy(spec, Math.random);
       const delays = [];
       let started = 0;
@@ -331,6 +437,7 @@
         // Three frames of a 60 Hz screen, less half a frame of tolerance.
         if (now - decided > 2.5 * FRAME_MS) {
           decided = now;
+          if (seeing) look();
           const action = act(observe());
           if (action === 2 && !holding) send(["duck"], now);
           else if (action === 1 && !game.tRex.jumping)
