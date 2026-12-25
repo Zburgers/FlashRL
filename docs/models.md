@@ -4,7 +4,9 @@ Fifteen trained agents: DQN and PPO, which read the game's state, and a DQN that
 Five training seeds each. They come from [`chrome_v3.json`](../experiments/chrome_v3.json) and
 [`pixels.json`](../experiments/pixels.json). The weights are not in this repository. The DQN and
 PPO ones are in the
-[v3.0.0.dev0 pre-release](https://github.com/Zburgers/FlashRL/releases/tag/v3.0.0.dev0).
+[v3.0.0.dev0 pre-release](https://github.com/Zburgers/FlashRL/releases/tag/v3.0.0.dev0), and the
+pixel ones in the
+[v3.0.0.dev1 pre-release](https://github.com/Zburgers/FlashRL/releases/tag/v3.0.0.dev1).
 
 ## What they share
 
